@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Read-only Pi JSONL session history parser (list & show)."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _common as common
+
+PI_SESSIONS_DIR = Path.home() / ".local/state/pi/agent/sessions"
+
+TEST_CMD_RE = re.compile(
+    r"(?:^|[\s;&|(/])("
+    r"pytest|py\.test|unittest|vitest|jest|mocha|playwright|"
+    r"cargo\s+test|go\s+test|pnpm\s+test|npm\s+test|"
+    r"check-[a-z0-9_-]+\.sh|check-[a-z0-9_-]+\.mjs|"
+    r"basedpyright|mypy|pyright|ruff\s+check|eslint|tsc\b"
+    r")"
+)
+
+
+def iter_pi_files(include_subagents: bool) -> list[Path]:
+    if not PI_SESSIONS_DIR.is_dir():
+        return []
+    files = list(PI_SESSIONS_DIR.glob("*.jsonl"))
+    if include_subagents:
+        files.extend(PI_SESSIONS_DIR.glob("*.subagents/*/sessions/*.jsonl"))
+    return sorted(files)
+
+
+def extract_pi_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [
+            item["text"]
+            for item in content
+            if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+        ]
+        return "\n".join(p for p in parts if p)
+    return ""
+
+
+def extract_user_excerpt(content: Any, max_len: int = 160) -> str:
+    text = extract_pi_text(content)
+    if not text:
+        return ""
+    marker = "--- 用户消息 ---"
+    if marker in text:
+        text = text.split(marker, 1)[1]
+    return common.truncate_text(text, max_len, collapse=True)
+
+
+def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> dict[str, Any] | None:
+    session_id = path.stem
+    cwd = ""
+    model = ""
+    thinking = ""
+    first_ts: dt.datetime | None = None
+    last_ts: dt.datetime | None = None
+    user_turns = 0
+    assistant_turns = 0
+    bash_calls = 0
+    test_cmds = 0
+    error_tool_results = 0
+    error_stops = 0
+    user_excerpts: list[str] = []
+    tool_counts: dict[str, int] = {}
+    events: list[dict[str, Any]] = []
+    seq = 0
+
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+
+                ev_ts = common.parse_iso_ts(obj.get("timestamp"), tz)
+                if ev_ts:
+                    if first_ts is None or ev_ts < first_ts:
+                        first_ts = ev_ts
+                    if last_ts is None or ev_ts > last_ts:
+                        last_ts = ev_ts
+
+                ev_type = obj.get("type")
+                if ev_type == "session":
+                    session_id = obj.get("id") or session_id
+                    cwd = obj.get("cwd") or cwd
+                elif ev_type == "model_change":
+                    prov = obj.get("provider") or ""
+                    mid = obj.get("modelId") or ""
+                    model = f"{prov}/{mid}".strip("/")
+                elif ev_type == "thinking_level_change":
+                    thinking = obj.get("thinkingLevel") or thinking
+                elif ev_type == "message":
+                    msg = obj.get("message") or {}
+                    mts = common.parse_iso_ts(msg.get("timestamp"), tz) or ev_ts
+                    if mts:
+                        if first_ts is None or mts < first_ts:
+                            first_ts = mts
+                        if last_ts is None or mts > last_ts:
+                            last_ts = mts
+                    role = msg.get("role") or "unknown"
+                    content = msg.get("content")
+                    text_body = extract_pi_text(content)
+
+                    if role == "user":
+                        user_turns += 1
+                        if len(user_excerpts) < 5:
+                            excerpt = extract_user_excerpt(content)
+                            if excerpt:
+                                user_excerpts.append(excerpt)
+                        if collect_events:
+                            seq += 1
+                            events.append(
+                                {
+                                    "seq": seq,
+                                    "ts": common.fmt_dt(mts),
+                                    "role": "user",
+                                    "tool_name": None,
+                                    "tool_args": None,
+                                    "tool_calls": [],
+                                    "is_error": False,
+                                    "content": text_body,
+                                }
+                            )
+                    elif role == "toolResult":
+                        is_err = bool(msg.get("isError"))
+                        if is_err:
+                            error_tool_results += 1
+                        if collect_events:
+                            seq += 1
+                            events.append(
+                                {
+                                    "seq": seq,
+                                    "ts": common.fmt_dt(mts),
+                                    "role": "toolResult",
+                                    "tool_name": msg.get("toolName") or "unknown",
+                                    "tool_args": None,
+                                    "tool_calls": [],
+                                    "is_error": is_err,
+                                    "content": text_body,
+                                }
+                            )
+                    elif role == "assistant":
+                        assistant_turns += 1
+                        is_err = msg.get("stopReason") == "error"
+                        if is_err:
+                            error_stops += 1
+                        if not model and msg.get("model"):
+                            prov = msg.get("provider") or ""
+                            model = f"{prov}/{msg['model']}".strip("/")
+                        msg_tool_calls: list[dict[str, Any]] = []
+                        if isinstance(content, list):
+                            for item in content:
+                                if isinstance(item, dict) and item.get("type") == "toolCall":
+                                    tname = item.get("name") or "unknown"
+                                    args = item.get("arguments") or {}
+                                    tool_counts[tname] = tool_counts.get(tname, 0) + 1
+                                    if tname == "bash":
+                                        bash_calls += 1
+                                        cmd = args.get("command") or "" if isinstance(args, dict) else ""
+                                        if isinstance(cmd, str) and TEST_CMD_RE.search(cmd):
+                                            test_cmds += 1
+                                    if collect_events:
+                                        msg_tool_calls.append({"name": tname, "args": args})
+                        if collect_events:
+                            seq += 1
+                            err_msg = msg.get("errorMessage") or ""
+                            full_body = text_body
+                            if is_err and err_msg and err_msg not in full_body:
+                                full_body = f"{full_body}\n[error] {err_msg}".strip()
+                            events.append(
+                                {
+                                    "seq": seq,
+                                    "ts": common.fmt_dt(mts),
+                                    "role": "assistant",
+                                    "tool_name": None,
+                                    "tool_args": None,
+                                    "tool_calls": msg_tool_calls,
+                                    "is_error": is_err,
+                                    "content": full_body,
+                                }
+                            )
+                    elif collect_events:
+                        seq += 1
+                        events.append(
+                            {
+                                "seq": seq,
+                                "ts": common.fmt_dt(mts),
+                                "role": role,
+                                "tool_name": None,
+                                "tool_args": None,
+                                "tool_calls": [],
+                                "is_error": False,
+                                "content": text_body,
+                            }
+                        )
+    except OSError:
+        return None
+
+    dur = (last_ts - first_ts).total_seconds() if first_ts and last_ts else None
+    result: dict[str, Any] = {
+        "source": "pi",
+        "id": session_id,
+        "file": str(path),
+        "is_subagent": ".subagents/" in str(path),
+        "cwd": cwd,
+        "model": model,
+        "thinking": thinking,
+        "first_ts": common.fmt_dt(first_ts),
+        "last_ts": common.fmt_dt(last_ts),
+        "_first_dt": first_ts,
+        "_last_dt": last_ts,
+        "duration_s": round(dur, 1) if dur is not None else None,
+        "user_turns": user_turns,
+        "assistant_turns": assistant_turns,
+        "bash_calls": bash_calls,
+        "test_cmds": test_cmds,
+        "error_tool_results": error_tool_results,
+        "error_stops": error_stops,
+        "user_excerpts": user_excerpts,
+        "tool_calls": tool_counts,
+        "total_tool_calls": sum(tool_counts.values()),
+    }
+    if collect_events:
+        result["events"] = events
+    return result
+
+
+def collect_pi_sessions(
+    since: dt.datetime,
+    until: dt.datetime,
+    tz: dt.tzinfo,
+    include_subagents: bool,
+) -> list[dict[str, Any]]:
+    since_epoch = since.timestamp() - 60
+    results: list[dict[str, Any]] = []
+    for path in iter_pi_files(include_subagents):
+        try:
+            if path.stat().st_mtime < since_epoch:
+                continue
+        except OSError:
+            continue
+        parsed = parse_pi_file(path, tz, collect_events=False)
+        if not parsed:
+            continue
+        if not common.overlaps(parsed.pop("_first_dt"), parsed.pop("_last_dt"), since, until):
+            continue
+        results.append(parsed)
+    results.sort(key=lambda r: r["first_ts"])
+    return results
+
+
+def match_pi_file(path: Path, query: str) -> bool:
+    stem = path.stem
+    if stem == query or stem.startswith(query):
+        return True
+    if "_" in stem:
+        suffix_id = stem.split("_", 1)[1]
+        if suffix_id == query or suffix_id.startswith(query):
+            return True
+    return False
+
+
+def find_pi_candidates(query: str, include_subagents: bool) -> list[tuple[str, Path]]:
+    candidates: list[tuple[str, Path]] = []
+    for path in iter_pi_files(include_subagents):
+        if match_pi_file(path, query):
+            sid = path.stem.split("_", 1)[1] if "_" in path.stem else path.stem
+            candidates.append((sid, path))
+    return candidates
+
+
+def resolve_and_load_pi_session(query: str, tz: dt.tzinfo, include_subagents: bool) -> dict[str, Any]:
+    candidates = find_pi_candidates(query, include_subagents)
+    exact = [c for c in candidates if c[0] == query or c[1].stem == query]
+    if len(exact) == 1:
+        candidates = exact
+    if not candidates:
+        raise ValueError(f"未找到匹配 ID '{query}' 的 Pi 会话")
+    if len(candidates) > 1:
+        preview = ", ".join(sid[:16] for sid, _ in candidates[:8])
+        raise ValueError(f"ID 前缀 '{query}' 匹配到 {len(candidates)} 个 Pi 会话，请提供更长前缀：{preview}")
+    session = parse_pi_file(candidates[0][1], tz, collect_events=True)
+    if session is None:
+        raise ValueError(f"无法读取 Pi 会话文件：{candidates[0][1]}")
+    session.pop("_first_dt", None)
+    session.pop("_last_dt", None)
+    return session
+
+
+def render_pi_table(pi_list: list[dict[str, Any]]) -> list[str]:
+    if not pi_list:
+        return ["无匹配会话。"]
+    lines = [
+        "| ID | 模型 | 起止时间 | 耗时 | 轮次 (U/A) | 工具调用统计 | 工作目录 |",
+        "| :--- | :--- | :--- | :--- | ---: | :--- | :--- |",
+    ]
+    for p in pi_list:
+        short_id = p["id"][:8] + (" (sub)" if p["is_subagent"] else "")
+        span = f"{p['first_ts'][11:16]}–{p['last_ts'][11:16]}"
+        dur = common.fmt_duration(p["duration_s"])
+        model = p["model"] or "-"
+        if p["thinking"]:
+            model = f"{model} ({p['thinking']})"
+        turns = f"{p['user_turns']}/{p['assistant_turns']}"
+        tools_str = common.fmt_tool_counts(p["tool_calls"])
+        lines.append(f"| `{short_id}` | `{model}` | {span} | {dur} | {turns} | {tools_str} | `{p['cwd']}` |")
+    return lines
+
+
+def render_pi_list_markdown(payload: dict[str, Any]) -> str:
+    meta = payload["window"]
+    pi_list = payload["pi_sessions"]
+    lines = [
+        f"# Pi 会话摘要（{meta['since']} – {meta['until']}）",
+        "",
+        f"- **Pi 会话**：{len(pi_list)} 条",
+        "",
+        *render_pi_table(pi_list),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="只读解析 Pi JSONL 会话（list / show <id>）")
+    sub = parser.add_subparsers(dest="command")
+
+    p_list = sub.add_parser("list", help="按时间窗列出 Pi 会话摘要")
+    common.add_list_time_args(p_list)
+    p_list.add_argument("--include-subagents", action="store_true", help="包含 Pi subagent 会话")
+    common.add_common_output_args(p_list)
+
+    p_show = sub.add_parser("show", help="按 Pi session ID（支持前缀）还原单会话详情")
+    common.add_show_args(p_show, "Pi session ID 或文件名前缀")
+    p_show.add_argument("--include-subagents", action="store_true", help="包含 Pi subagent 会话")
+    common.add_common_output_args(p_show)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(common.normalize_argv(sys.argv[1:] if argv is None else argv))
+    tz = common.local_tz()
+
+    if args.command == "show":
+        query = (args.id_flag or args.session_id or "").strip()
+        if not query:
+            print("错误：show 模式需要传入会话 ID（如 show <id> 或 --id <id>）", file=sys.stderr)
+            return 2
+        try:
+            session = resolve_and_load_pi_session(query, tz, args.include_subagents)
+        except ValueError as exc:
+            print(f"错误：{exc}", file=sys.stderr)
+            return 1
+        common.write_output(common.format_show_output(session, args), args.output)
+        return 0
+
+    try:
+        since, until = common.resolve_window(args, tz)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    payload = {
+        "window": {"since": common.fmt_dt(since), "until": common.fmt_dt(until)},
+        "pi_sessions": collect_pi_sessions(since, until, tz, args.include_subagents),
+    }
+    text = (
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+        if args.format == "json"
+        else render_pi_list_markdown(payload)
+    )
+    common.write_output(text, args.output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

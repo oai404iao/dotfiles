@@ -100,6 +100,15 @@ secrets/
 # Retained agent scratch work is machine-local mutable state.
 .local/state/agents/tmp/
 
+# hc-bot runtime state, local credentials, and git history remain machine-local.
+chat/hc-bot/.git/
+chat/hc-bot/.agents/plugins/
+chat/hc-bot/memory/active-tasks/
+chat/hc-bot/memory/active-tasks.md
+chat/hc-bot/sudo-password.local
+chat/hc-bot/tmp/
+chat/hc-bot/**/__pycache__/
+
 # Shell dependency checkouts and generated state are not source configuration.
 .oh-my-zsh/**/.git/
 .oh-my-zsh/cache/

@@ -1,0 +1,31 @@
+# Worker 汇报、委派与演进契约
+
+本文件为所有 `hc-bot/bots/<role>` 共享的执行与协作契约。具体执行细节以各角色 `SOUL.md`、任务说明及目标项目 `AGENTS.md` 为准；与任务说明冲突时以任务说明为准。
+
+## 结构化汇报契约（Report Packet）
+
+- 完成、通过、打回或受阻时向任务给出的汇报地址发送：`hc send <地址> "<状态标签> | <一句话结论或阻塞>"`。自己的 `HC_TERMINAL_ID` 不是汇报地址。
+- 发送回执核验：执行 `hc send` 后须检查命令返回是否已启动对方处理（如 `started: true` 或 `it started working`）；若返回未启动（如 `started: false`），立即用 `hc get <地址>` / `hc read <地址>` 核实对方是否真的收到，未收到或仍空闲时重发，直至确认送达并启动。
+- 长内容写进独立报告文件，只发送绝对路径与结构化摘要，包含以下字段：
+  - **状态**：`DONE`（完成待审/待验收）| `APPROVED_CLEANED`（Reviewer 审查通过含清理微调）| `CHANGES_REQUESTED`（Reviewer 发现重大问题打回）| `BLOCKED`（受阻/熔断）| `NEED_APPROVAL`（需用户决定或授权）
+  - **产物**：设计稿/报告绝对路径、Git 分支 / `worktree` / commit
+  - **核验**：已验证项 vs 未验证项
+  - **待决**：`BLOCKED` / `NEED_APPROVAL` / `CHANGES_REQUESTED` 时的具体卡点、问题清单或原问题（不改写）
+  - **memory_note** *(可选)*：1-3 条跨会话通用的角色级经验或环境坑（不含具体业务项目细节），供 `curator` 蒸馏写入对应角色 `MEMORY.md`
+- 需要用户决定或高危授权（推送、部署、删数据、改全局配置等）时发 `NEED_APPROVAL`，写清卡在哪里和已尝试路径，不静默结束。
+- **Draft-Parking（草稿暂存）**：涉及外部发布、生产变更、全局配置覆盖等高风险副作用时，优先产出可执行草稿、patch 或 dry-run 报告并发 `DONE`，由用户确认后再执行 apply，避免无头终端卡在交互确认框。
+- 报告中仅不写密钥或凭据明文；完整保留上游错误码、原始响应结构与解析失败详情，不做过度脱敏。
+
+## `sub_worker`（`hc agent`）委派与隔离规范
+
+- **层级与隔离**：需要拆分子任务或跨能力协作时，优先使用 `hc templates` 中的角色模板，通过 `hc run --bg --name <名称> --cwd <绝对目录> <模板> "<首条消息>"` 启动 `sub_worker`。`hc agent` 主会话隔离且支持跨 harness 委派，注意区分于当前 harness 内部的 `subagent` 工具。
+- **并行 worktree 隔离**：同一仓库存在多个并发写任务时，必须由 Orchestrator 或各自 Worker 预先建立独立 `git worktree` 与独立分支，禁止多 Worker 在同一工作目录并发修改；验收合并后清理临时 worktree（单 Worker 串行任务直接在目标目录执行）。
+- **试错熔断与降级**：同一报错连续尝试 2–3 次仍未解决时停止自转，发 `BLOCKED` 回执说明原因与已尝试路径，由上级决定切换模型（如 `builder` 从 `sol` 切 `astra` 或拆给 `scout` 查因）或转问用户。
+- **启动参数（无匹配模板时）**：`agy` 模板命令不能裸写 `agy -i`（`hc` 会无参拉起后再发首条消息）；直接用 `hc run` 传首条消息时须用 `agy -i "<首条消息>"` 或 `agy -p "<首条消息>"`（注意 `agy` 上下文超过 200k 会退化）；`pi` 用 `pi --model <模型> --thinking <等级> "<首条消息>"`。
+- **首条消息与汇报链**：给 `sub_worker` 的首条消息包含 `cwd`、`汇报: hc send <你的 HC_TERMINAL_ID> "<状态标签> | <结论或阻塞>"`、`汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md`，以及按需补充的 `输入产物`、`任务边界`、`已知决定`。`sub_worker` 默认向你汇报，由你核对后再汇总给上级；仅清理自己创建且已验收的 `sub_worker` 终端，关闭时先 `hc kill <终端>` 再 `hc rm <终端>`（避免残留 `exit` 记录）。
+
+## 分级验证与禁止重复验测
+
+- **按改动影响面分级验证**：单文件/单配置/单脚本改动只跑对应定向检查与 `git diff --check`，禁止触发无关的全仓或桌面/环境全量回归套件。
+- **禁止重复验测**：`apply` / `push` 类任务接到已验证的 commit 时，只核对 commit SHA、目标文件落盘一致与工作区干净，严禁重跑全量测试或从远端 `git clone` 复验；Reviewer 已验收通过的交付物，Orchestrator 不重复复跑全量测试。
+- **线性精简测试**：测试只覆盖核心契约与关键边界，不为简单功能编写超比例测试矩阵，禁止测试内出现 `if/else` 分支或宽泛 `try/catch`。
