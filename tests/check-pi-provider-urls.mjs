@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
-import { realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const piUrl = pathToFileURL(realpathSync(process.argv[2])).href;
+function resolvePiEntry(binPath) {
+	const resolved = realpathSync(binPath);
+	const agentDir = dirname(dirname(resolved));
+	const versionFile = join(agentDir, "install/current-version");
+	if (existsSync(versionFile)) {
+		const version = readFileSync(versionFile, "utf8").trim();
+		const releaseBin = join(agentDir, "install/releases", version, "node_modules/.bin/pi");
+		if (existsSync(releaseBin)) return realpathSync(releaseBin);
+	}
+	return resolved;
+}
+
+const piUrl = pathToFileURL(resolvePiEntry(process.argv[2])).href;
 const piDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent", piUrl)));
 const { ModelConfig } = await import(pathToFileURL(join(piDist, "core/model-config.js")));
 const { composeModelProvider } = await import(pathToFileURL(join(piDist, "core/provider-composer.js")));

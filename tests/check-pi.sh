@@ -27,6 +27,8 @@ expected = {
     "exact_agents/private_scout.md",
     "exact_agents/private_reviewer.md",
     "exact_agents/private_worker.md",
+    "exact_agents/private_comment-sicko.md",
+    "exact_agents/private_poteto-agent.md",
     "extensions/pi-codex-minimal-tools/private_config.json.tmpl",
     "extensions/pi-codex-minimal-tools/private_models.json.tmpl",
     "extensions/pi-notify/private_config.json.tmpl",
@@ -243,7 +245,7 @@ def check_settings(script, notification_package, home):
             raise SystemExit("Pi settings modifier is not idempotent")
     return settings
 
-for name in ("scout", "reviewer", "worker"):
+for name in ("scout", "reviewer", "worker", "comment-sicko", "poteto-agent"):
     text = (source_dir / f"exact_agents/private_{name}.md").read_text()
     parts = text.split("---", 2)
     if len(parts) != 3 or parts[0].strip() or not parts[2].strip():
@@ -272,6 +274,11 @@ for name in ("scout", "reviewer", "worker"):
     if name == "worker":
         if {"tools", "model", "thinking"} & frontmatter.keys():
             raise SystemExit("Pi worker must use inherited tool policy, model, and thinking")
+    elif name == "poteto-agent":
+        if {"tools", "model"} & frontmatter.keys():
+            raise SystemExit("Pi poteto-agent must use inherited tool policy and model")
+        if frontmatter.get("thinking") != "high":
+            raise SystemExit("Pi poteto-agent thinking level is not high")
     else:
         expected_tools = "read, grep, find, ls, bash, codemode, web_search" if name == "scout" \
             else "read, grep, find, ls, bash, codemode"

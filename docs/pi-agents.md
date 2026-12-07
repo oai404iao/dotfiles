@@ -26,13 +26,15 @@ isolated elsewhere.
 
 The managed role files live in
 [`exact_agents/`](../dot_config/private_pi/agent/exact_agents/), deployed as
-`~/.config/pi/agent/agents/{scout,reviewer,worker}.md`.
+`~/.config/pi/agent/agents/{scout,reviewer,worker,comment-sicko,poteto-agent}.md`.
 
 | Role | Use for | Model / thinking / ordinary tools |
 | --- | --- | --- |
 | `scout` | Bounded discovery when relevant paths/dependencies are unknown; not a known-path fix. | `openai/gpt-6-luna`, high; `read`, `grep`, `find`, `ls`, `bash`, `codemode`, `web_search`. |
 | `reviewer` | One independent read-only review when requested or materially risk-justified; not a routine completion gate. | Inherit model, high thinking; the same ceiling as scout without `web_search`. |
 | `worker` | Independent scoped implementation with relevant checks. | Inherit caller model/thinking and tools, including `apply_patch` and `web_search`; no role-specific ceiling. |
+| `comment-sicko` | Read-only comment review for `pstack` / `poteto-mode` runs. | Inherit model, high thinking; `read`, `grep`, `find`, `ls`, `bash`, `codemode`. |
+| `poteto-agent` | Delegate subagent for `poteto-mode` runs. | Inherit caller model and tools, high thinking; reads `poteto-mode/worker.md` and `SKILL.md`. |
 
 Worker omits `tools`, `model`, and `thinking`. With extension inheritance
 enabled, it uses the configured child tool policy subject to inherited
