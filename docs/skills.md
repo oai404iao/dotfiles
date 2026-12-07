@@ -31,6 +31,9 @@ and selects explicit names from each source. Current selections cover:
 - `linear-cli` from `schpet/linear-cli`
 - `api-design`, `bruno`, `deployment-standards`, and `frontend-design`
   from `oai404iao/my_skills`
+- 55 `pstack` / `poteto` skills (including `poteto-mode`, `poteto-help`,
+  `principle-*`, `no-prose`, `technical-writing`, and `unslop`) from
+  `cursor/plugins`
 
 Edit the manifest to change installation intent. For example, one source entry
 looks like:
