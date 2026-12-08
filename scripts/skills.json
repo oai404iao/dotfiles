@@ -6,6 +6,10 @@
       "skills": ["agent-browser"]
     },
     {
+      "source": "GoogleChrome/modern-web-guidance",
+      "skills": ["modern-web-guidance"]
+    },
+    {
       "source": "shadcn/ui",
       "skills": ["shadcn"]
     },

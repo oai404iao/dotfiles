@@ -27,6 +27,7 @@ describes discovery and portable `SKILL.md` frontmatter.
 and selects explicit names from each source. Current selections cover:
 
 - `agent-browser` from `vercel-labs/agent-browser`
+- `modern-web-guidance` from `GoogleChrome/modern-web-guidance`
 - `shadcn` from `shadcn/ui`
 - `linear-cli` from `schpet/linear-cli`
 - `api-design`, `bruno`, `deployment-standards`, and `frontend-design`
