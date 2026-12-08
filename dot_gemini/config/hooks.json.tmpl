@@ -1,0 +1,15 @@
+{
+  "hc-session-index": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'f=\"{{ .chezmoi.homeDir }}/chat/hc-bot/scripts/record_hc_session.py\"; [ -f \"$f\" ] && exec python3 \"$f\"'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

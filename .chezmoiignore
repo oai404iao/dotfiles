@@ -63,6 +63,9 @@ secrets/
 .gemini/antigravity-cli/*
 !.gemini/antigravity-cli/settings.json
 !.gemini/antigravity-cli/statusline.sh
+!.gemini/config/
+.gemini/config/*
+!.gemini/config/hooks.json
 
 # Herdr owns sessions, sockets, plugins, and worktrees; only config is declarative.
 .config/herdr/*
