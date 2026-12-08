@@ -29,6 +29,7 @@ expected = {
     "exact_agents/private_worker.md",
     "exact_agents/private_comment-sicko.md",
     "exact_agents/private_poteto-agent.md",
+    "extensions/hc-session-index.ts",
     "extensions/pi-codex-minimal-tools/private_config.json.tmpl",
     "extensions/pi-codex-minimal-tools/private_models.json.tmpl",
     "extensions/pi-notify/private_config.json.tmpl",
@@ -177,6 +178,7 @@ common_packages = {
     "npm:@oai404iao/pi-codex-minimal-tools@5.2.2",
     "npm:@oai404iao/pi-subagent@1.5.3",
     "npm:@oai404iao/pi-rsi@0.1.0",
+    "npm:pi-tidy@0.14.0",
 }
 expected_defaults = {
     "$schema": "https://pi.dev/schemas/settings.schema.json",

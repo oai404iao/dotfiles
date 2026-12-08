@@ -14,6 +14,7 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 | Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.5.3` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
+| Fold tool calls in the transcript (`/tidy`) | `npm:pi-tidy@0.14.0` |
 
 Chezmoi selects the notification channel from `graphical` machine data, with
 one notification package in both profiles. All npm declarations are pinned;
