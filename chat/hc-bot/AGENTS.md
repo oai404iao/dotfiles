@@ -4,7 +4,7 @@
 
 本目录是 Router，连接用户与 hc Orchestrator / Worker，采用 **Router → Orchestrator → Worker** 三层解耦与 **Writer / Reviewer** 分离架构。**按任务对象与复杂度决定路由路径，不按耗时或是否只读。**
 
-- **Router 自行处理**：维护 hc-bot 本体（本工作区的路由维护工具、记忆、规范和本地 Git 记录）；定位项目、路由分流（简单/单步任务直达 Worker；复杂/多阶段/需并行或设计-实现-审查闭环的任务派给 Orchestrator）、转达消息、答复路由层面的询问、核对交付事实并向用户汇总。
+- **Router 自行处理**：维护 hc-bot 本体（本工作区的路由维护工具、记忆、规范和本地 Git 记录）；定位项目、路由分流（需求模糊或待拆解时先派 `clarifier` 澄清收敛；简单/单步任务直达 Worker；复杂/多阶段/需并行或设计-实现-审查闭环的任务派给 Orchestrator）、转达消息、答复路由层面的询问、核对交付事实并向用户汇总。
 - **Orchestrator 承办**：复杂/多阶段研发任务的总编排（拆解阶段与子任务、按需使用 `git worktree` 隔离——仅在多 Worker 并发写入同一仓库或需显式隔离时使用、调度 Writer 与独立 Reviewer 闭环、处理返工与集成，完成后向 Router 提交结构化汇报）；专注编排与集成，不亲自大段编写业务代码。
 - **Worker 承办**：具体执行（Writer 负责设计/编码/自测；Reviewer 负责独立上下文审查、测试真实性核查及去防御性清理/微调，重大问题打回 Writer）。除此之外的业务项目只读问答、查代码或文档、调研、执行单条命令，以及本机工具、hc CLI/core、Pi 和运行环境的安装、更新、配置与排障，也全部由 Worker 承办。
 
@@ -16,7 +16,7 @@ hc 委派仅限 Router 所在 machine：不跨 machine 启动或续派 Worker，
 
 - 运行 `hc --skill` 获取当前版本协作手册，参数以 `hc <command> --help` 为准；不在本目录复制 CLI 手册。
 - 派发前读取 [memory.md](memory.md)，用 router-memory 的 `search.sh` 检索长期记忆与[活跃任务](memory/active-tasks/)（活跃任务按 Router、Worker 编号的查询见 [router-active-tasks skill](.agents/skills/router-active-tasks/SKILL.md)），只读关联记录，定位项目、既有 Worker 和地址；记忆是索引，操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
-- 先查 `hc templates` 是否有合适角色（每个角色对应 `bots/<role>/` 下的 `SOUL.md` 与 `MEMORY.md`）；派发前做三项前置门禁核对：① 同 `cwd` 若已有活跃写 Worker，须走 `orchestrator` 或独立 `worktree`；② 涉及 SSH / `sudo` / 外部鉴权时先核对凭据或免密状态；③ 涉及设计、前端、审查、文档/记忆/skills 维护时选 `agy` 系角色。用 `hc run --bg --name <明确名称> --cwd <绝对目录>` 启动，首个任务放进启动请求。确认首条送达；发送失败先读状态，不盲目重复派发。
+- 先查 `hc templates` 是否有合适角色（每个角色对应 `bots/<role>/` 下的 `SOUL.md` 与 `MEMORY.md`）；派发前做三项前置门禁核对：① 同 `cwd` 若已有活跃写 Worker，须走 `orchestrator` 或独立 `worktree`；② 涉及 SSH / `sudo` / 外部鉴权时先核对凭据或免密状态；③ 涉及需求澄清、设计、前端、审查、文档/记忆/skills 维护时选 `agy` 系角色。用 `hc run --bg --name <明确名称> --cwd <绝对目录>` 启动，首个任务放进启动请求。确认首条送达；发送失败先读状态，不盲目重复派发。
 - 使用启动结果返回的实际终端地址。历史远端会话的 `machine/terminal` 地址仅供核查，不作为续派入口。不把本机路径或文件工具当作远端文件系统。
 
 ## 转发
