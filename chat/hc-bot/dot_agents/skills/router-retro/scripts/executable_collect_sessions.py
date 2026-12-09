@@ -186,20 +186,26 @@ def collect_herdr_terminals(since: dt.datetime, until: dt.datetime, tz: dt.tzinf
 
 
 def resolve_session(query: str, source: str, tz: dt.tzinfo, include_subagents: bool) -> dict[str, Any]:
-    matches: list[dict[str, Any]] = []
+    candidates: list[tuple[str, str, Path]] = []
     if source in ("all", "pi"):
-        matches.extend(pi_history.find_sessions_by_prefix(query, tz, include_subagents))
+        candidates.extend(("pi", sid, path) for sid, path in pi_history.find_pi_candidates(query, include_subagents))
     if source in ("all", "agy"):
-        matches.extend(agy_history.find_sessions_by_prefix(query, tz))
-    if not matches:
+        candidates.extend(("agy", sid, path) for sid, path in agy_history.find_agy_candidates(query))
+
+    exact = [candidate for candidate in candidates if query in (candidate[1], candidate[2].stem)]
+    if len(exact) == 1:
+        candidates = exact
+    if not candidates:
         raise ValueError(f"未找到前缀为 '{query}' 的会话（source={source}）")
-    if len(matches) > 1:
-        ids = ", ".join(m.get("id") or m.get("cascade_id", "?") for m in matches[:5])
-        raise ValueError(f"前缀 '{query}' 匹配到多个会话（{len(matches)} 个）：{ids}")
+    if len(candidates) > 1:
+        ids = ", ".join(f"{src}:{sid[:16]}" for src, sid, _ in candidates[:5])
+        raise ValueError(f"前缀 '{query}' 匹配到多个会话（{len(candidates)} 个）：{ids}")
+
+    src, _, path = candidates[0]
     session = (
-        pi_history.load_pi_session_detail(Path(matches[0]["file"]), tz)
-        if matches[0]["source"] == "pi"
-        else agy_history.load_agy_session_detail(Path(matches[0]["db_file"]), tz)
+        pi_history.parse_pi_file(path, tz, collect_events=True)
+        if src == "pi"
+        else agy_history.parse_agy_db(path, tz, collect_events=True)
     )
     if session is None:
         raise ValueError(f"会话 '{query}' 读取失败")
