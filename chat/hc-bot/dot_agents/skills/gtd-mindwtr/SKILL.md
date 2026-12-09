@@ -16,7 +16,7 @@ description: "按 GTD 规范梳理、拆解并管理 Mindwtr 个人待办、项�
 ## 执行入口（`agy` / `pi` 分工）
 
 - **`pi` 会话**：直接调用 `mindwtr_*` MCP 工具读写。
-- **`agy` 会话**：因 `agy` 发送 `notifications/roots/list_changed` 会触发 `mindwtr-mcp` 返回 `400 Bad Request` 断连，`agy` 负责分析、拆解并拟定精确文本与字段，随后派 `pi` Worker（如 `integrator`）严格按给定文本调用 `mindwtr_*` 写入，并在完成后核实结果。
+- **`agy` 会话**：`agy` 负责分析、拆解并拟定精确文本与字段，再派 `pi` Worker（如 `integrator`）严格按给定文本调用 `mindwtr_*` 写入并核实结果（原因见 `memory.md`）。
 
 ## GTD 五步映射
 

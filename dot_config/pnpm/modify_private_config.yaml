@@ -24,11 +24,16 @@ exec chezmoi --config /dev/null --config-format toml execute-template --with-std
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
+{{- $current := $exclude -}}
 {{- range list "@getpaseo/*" "@earendil-works/pi-*" -}}
 {{-   if not (has . $exclude) -}}
 {{-     $exclude = append $exclude . -}}
 {{-   end -}}
 {{- end -}}
+{{- if eq (len $current) (len $exclude) -}}
+{{ .chezmoi.stdin }}
+{{- else -}}
 {{- $_ := set $settings "minimumReleaseAgeExclude" $exclude -}}
 {{ $settings | toYaml -}}
+{{- end -}}
 '

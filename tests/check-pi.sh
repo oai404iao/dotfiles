@@ -775,9 +775,11 @@ strictDepBuilds: true
             }
             if deprecated_keys & rendered.keys():
                 raise SystemExit("Codex tools config retains deprecated settings")
-            for key in ("codexRequestExtensions", "applyPatch", "webSearch"):
+            for key in ("codexRequestExtensions", "applyPatch"):
                 if rendered.get(key) is not True:
                     raise SystemExit(f"Codex tools global switch changed unexpectedly: {key}")
+            if rendered.get("webSearch") != {"mode": "live"}:
+                raise SystemExit("Codex tools must use live web search")
             if rendered.get("endpoint_config") != []:
                 raise SystemExit("Codex tools must not invent endpoint capability declarations")
             if rendered.get("webSocketEnabled") is not True:

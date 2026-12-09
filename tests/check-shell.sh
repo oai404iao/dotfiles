@@ -359,6 +359,8 @@ for settings in ({}, {"globalShims": {"node": "auto"}, "minimumReleaseAge": 2880
     assert modify(result) == result
 assert decode(modify("")) == {
     "minimumReleaseAgeExclude": ["@getpaseo/*", "@earendil-works/pi-*"]}
+formatted = "minimumReleaseAgeExclude:\n  - '@getpaseo/*'\n  - '@earendil-works/pi-*'\n"
+assert modify(formatted) == formatted
 for invalid in ("[]", "key: [", "---\n{}\n---\n{}",
                 "minimumReleaseAgeExclude: null", "minimumReleaseAgeExclude: value",
                 "minimumReleaseAgeExclude: [true]"):

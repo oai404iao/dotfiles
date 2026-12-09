@@ -1,6 +1,7 @@
 ---
 name: router-retro
 description: "Perform structured retrospectives on Pi, agy, and herdr-core session histories: collect time-windowed telemetry, audit role boundaries and verification scope, extract user/project preferences into router-memory and role MEMORY.md proposals, distill bad-case defect taxonomies, and close the feedback loop on templates, SOUL.md, protocol.md, and skills."
+disable-model-invocation: true
 ---
 
 # Session Retrospective (`router-retro`)
@@ -64,7 +65,7 @@ Apply user-approved improvements to the single authoritative source—never dupl
 
 - **Terminal Templates (`~/.config/herdr-core/templates/`)**: Fix startup flags, `system prompt injection`, and hard `role boundary` constraints (`template/skill feedback loop`).
 - **Delegation Contract (`~/chat/hc-bot/bots/_shared/protocol.md`)**: Tighten `regression scope` rules, anti-redundant-testing clauses, `circuit breaker` thresholds, and Orchestrator `context budget` isolation.
-- **Skills & `AGENTS.md`**: Add `sensor/verifier loops`, defect-prevention checklists, and updated workflow contracts.
+- **Skills & `AGENTS.md`**: Add `sensor/verifier loops`, defect-prevention checklists, and updated workflow contracts; keep all `SOUL.md`, `protocol.md`, and `SKILL.md` edits concise via `~/.agents/skills/unslop/SKILL.md` and `~/.agents/skills/poteto-mode/playbooks/authoring-a-skill.md`.
 - **Memory Tiers**: Update `hc-bot/memory/` (including `memory/environment/`) and `bots/<role>/MEMORY.md` per `curator` Tidy-up rules, and surface `SOUL.md` promotion diffs for user sign-off.
 
 ---

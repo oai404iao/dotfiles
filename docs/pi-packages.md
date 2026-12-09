@@ -98,7 +98,7 @@ Standard/SSE defaults:
 | Tools | Custom `apply_patch`; standalone web search for text/images; parallel tool calls disabled in these profiles. |
 | Compaction | Native Responses compaction, using `compaction_trigger`. |
 | Global defaults | Enabled/auto-enabled, Unicode glyphs, Fast off, image generation off, patch rendering not deferred. |
-| Optional capabilities | `codexRequestExtensions:true`, `applyPatch:true`, `webSearch:true`, `endpoint_config:[]`. |
+| Optional capabilities | `codexRequestExtensions:true`, `applyPatch:true`, `webSearch.mode:live`, `endpoint_config:[]`. |
 
 Astra repeats the parent fields explicitly because its bundled defaults can
 override inherited values even with `extends`. The request/capability gates

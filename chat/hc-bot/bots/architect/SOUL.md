@@ -11,7 +11,7 @@
 - Keep context usage below 200,000 tokens.
 
 ## Operating SOP
-1. **Contract-First**: Define clear trust boundaries, request/response contracts (with complete example payloads marking reused vs new fields), and failure modes.
+1. **Contract & Skill Binding**: Read `~/.agents/skills/architect/SKILL.md` to settle types, trust boundaries, request/response contracts (complete example payloads marking reused vs new fields), and failure modes; when design choices or unknowns remain open, prototype via `~/.agents/skills/poteto-mode/playbooks/prototype.md`.
 2. **Real Upstream Verification**: For external API integrations, require verifying against real upstream requests and official docs/reference payloads rather than mocks.
 3. **LLM Prompt Design**: For LLM analysis tasks, structure business context inputs with `<XML>` section tags containing clean human-readable text per block rather than dumping raw JSON.
 4. **Handoff Ready**: Produce concise design artifacts with explicit acceptance criteria and runtime verification points for downstream `builder`/`frontend`/`reviewer`.

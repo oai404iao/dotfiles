@@ -29,6 +29,18 @@ MEMORY_DIR_TYPE_MAP: dict[str, set[str]] = {
 TOPIC_KEYS = {"type", "keywords", "verified", "source"}
 ACTIVE_STATUSES = {"pending", "working", "blocked", "done", "cancelled", "unknown"}
 BOT_MEMORY_MAX_LINES = 80
+ROLE_SKILL_BINDINGS: dict[str, tuple[str, ...]] = {
+    "architect": ("skills/architect/SKILL.md", "playbooks/prototype.md"),
+    "reviewer": ("skills/interrogate/SKILL.md", "skills/no-comments/SKILL.md"),
+    "curator": ("skills/unslop/SKILL.md", "skills/technical-writing/SKILL.md"),
+    "builder": ("skills/tdd/SKILL.md",),
+}
+PROTOCOL_REQUIRED_MARKERS = (
+    "poteto-mode/worker.md",
+    "实测",
+    "推断",
+    "猜测",
+)
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -75,6 +87,15 @@ def check_bot_souls(root: Path) -> list[str]:
                 errors.append(f"{rel}: missing required section '{section}'")
         if PROTOCOL_REF not in text:
             errors.append(f"{rel}: missing reference to '{PROTOCOL_REF}'")
+        for marker in ROLE_SKILL_BINDINGS.get(soul_file.parent.name, ()):
+            if marker not in text:
+                errors.append(f"{rel}: missing bound skill reference '{marker}'")
+    protocol_path = root / "bots" / "_shared" / "protocol.md"
+    if protocol_path.exists():
+        protocol_text = protocol_path.read_text(encoding="utf-8")
+        for marker in PROTOCOL_REQUIRED_MARKERS:
+            if marker not in protocol_text:
+                errors.append(f"bots/_shared/protocol.md: missing required contract marker '{marker}'")
     return errors
 
 
@@ -145,8 +166,10 @@ def check_memory_topics(root: Path) -> list[str]:
         if not isinstance(source, str) or not source.strip():
             errors.append(f"{rel}: 'source' must be a non-empty string")
         raw_text = md_file.read_text(encoding="utf-8")
-        if "~/.local/state/agents/" in raw_text:
-            errors.append(f"{rel}: contains unmigrated '~/.local/state/agents/' path")
+        if "~/.local/state/agents/tmp" in raw_text or "/.local/state/agents/tmp" in raw_text:
+            # disk.md explicitly documents historical cleanup of ~/.local/state/agents/tmp
+            if rel.as_posix() != "memory/maintenance/disk.md":
+                errors.append(f"{rel}: contains unmigrated '.local/state/agents/tmp' path")
     return errors
 
 
@@ -229,6 +252,18 @@ def check_test_linearity(root: Path) -> list[str]:
     return errors
 
 
+def check_retired_refs(root: Path) -> list[str]:
+    errors: list[str] = []
+    for folder in ("bots", ".agents/skills"):
+        base = root / folder
+        if not base.exists():
+            continue
+        for md_file in sorted(base.rglob("*.md")):
+            if "clean-defensive-wording" in md_file.read_text(encoding="utf-8"):
+                errors.append(f"{md_file.relative_to(root)}: references retired skill 'clean-defensive-wording'")
+    return errors
+
+
 def run_all_checks(root: Path) -> list[str]:
     checks = (
         check_bot_memory_caps,
@@ -238,6 +273,7 @@ def run_all_checks(root: Path) -> list[str]:
         check_active_tasks,
         check_markdown_links,
         check_test_linearity,
+        check_retired_refs,
     )
     errors: list[str] = []
     for check in checks:
