@@ -25,7 +25,7 @@ public_key_re = re.compile(
     rb"(?:-cert-v01@openssh\.com)?[ \t]+[A-Za-z0-9+/=]{32,}(?:[ \t]|$)"
 )
 age_key_re = re.compile(
-    rb"(?mi)^AGE-(?:SECRET-KEY|PLUGIN-[A-Z0-9-]+)-[A-Z0-9]{40,}\s*$"
+    rb"(?mi)^AGE-(?:SECRET-KEY(?:-PQ)?|PLUGIN-[A-Z0-9-]+)-[A-Z0-9]{40,}\s*$"
 )
 pem_key_re = re.compile(rb"(?mi)^-----BEGIN [^-]*PRIVATE KEY[^-]*-----\s*$")
 pgp_key_re = re.compile(rb"(?mi)^-----BEGIN PGP PRIVATE KEY BLOCK-----\s*$")
@@ -161,6 +161,10 @@ require_rejected(
 require_rejected(
     "fixture.txt",
     b"AGE-PLUGIN-" + b"FIXTURE-" + b"A" * 40 + b"\n",
+)
+require_rejected(
+    "fixture.txt",
+    b"AGE-SECRET-KEY-PQ-" + b"1" + b"A" * 60 + b"\n",
 )
 require_rejected(
     "fixture.ppk",
