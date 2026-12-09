@@ -174,11 +174,11 @@ print("Pi auth command-reference merge and rejection checks passed")
 settings_modifier = source_dir / "modify_private_settings.json.tmpl"
 notification_package = "npm:@oai404iao/pi-notify@0.2.0"
 common_packages = {
-    "npm:@juicesharp/rpiv-ask-user-question@2.15.0",
+    "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
     "npm:@oai404iao/pi-codex-minimal-tools@5.2.2",
-    "npm:@oai404iao/pi-subagent@1.5.3",
+    "npm:@oai404iao/pi-subagent@1.6.0",
     "npm:@oai404iao/pi-rsi@0.1.0",
-    "npm:pi-open-artifacts@0.26.1",
+    "npm:pi-open-artifacts@0.26.2",
     "npm:pi-tidy@0.14.0",
 }
 expected_defaults = {
@@ -202,6 +202,7 @@ expected_defaults = {
     ],
     "npmCommand": ["pnpm", "--config.node-linker=hoisted"],
     "theme": "dark",
+    "tidy": {"userMessageFill": True, "replyMetrics": True, "frameMessages": False},
     "sessionDir": "~/.local/state/pi/agent/sessions",
 }
 
@@ -221,6 +222,7 @@ def check_settings(script, notification_package, home):
         "futureState": {"preserve": [True, "unknown"]},
         "defaultTools": ["read"],
         "codemode": {"mode": "only", "inlineBudget": 1234, "futureOption": True},
+        "tidy": {"userMessageFill": False, "replyMetrics": False, "frameMessages": True, "collapseTurns": False},
         "npmCommand": ["npm"],
         "packages": [str(home / "Dev/local/omp/pi-extensions/pi-tree-continue")],
     }
@@ -240,6 +242,7 @@ def check_settings(script, notification_package, home):
                 "lastChangelogVersion": existing["lastChangelogVersion"],
                 "futureState": existing["futureState"],
                 "codemode": {**existing["codemode"], "mode": "on"},
+                "tidy": {**existing["tidy"], **expected_defaults["tidy"]},
             })
         if settings != expected:
             raise SystemExit("Pi settings defaults or preserved mutable state changed")
@@ -738,7 +741,7 @@ strictDepBuilds: true
         )
         rendered = load_json(result.stdout)
         package = (
-            "pi-subagent@1.5.3"
+            "pi-subagent@1.6.0"
             if relative == "private_subagent.json.tmpl"
             else "pi-codex-runtime@3.1.2"
         )

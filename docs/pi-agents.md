@@ -116,7 +116,7 @@ them in scripts:
 | `spawn_agent` | Start a uniquely named direct child; return its canonical path without waiting for completion. |
 | `send_message` | Queue an attributed message to a same-tree agent, including the root; wake an idle recipient without waiting for an answer. |
 | `followup_task` | Carry a new task to an existing agent, starting an idle child or delivering at a safe boundary. |
-| `wait_agent` | Wait for activity in the caller's mailbox; answers arrive separately as context messages. |
+| `wait_agent` | Wait for activity in the caller's mailbox. Optional `targets` and `mode` can wait for any or all of the specified senders. Answers arrive separately as context messages. |
 | `list_agents` | Paginated registry listing; supports `path_prefix`, `include_closed`, `limit`, and `cursor`. |
 | `interrupt_agent` | Stop a run while retaining the agent for reuse. |
 | `close_agent` | Permanently retire the target's structural subtree; retain history and reserved names. |

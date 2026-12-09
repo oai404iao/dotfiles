@@ -9,12 +9,12 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 
 | Purpose | Declaration |
 | --- | --- |
-| Structured questions | `npm:@juicesharp/rpiv-ask-user-question@2.15.0` |
+| Structured questions | `npm:@juicesharp/rpiv-ask-user-question@2.16.0` |
 | Codex tools and provider integration | `npm:@oai404iao/pi-codex-minimal-tools@5.2.2` |
-| Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.5.3` |
+| Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.6.0` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
-| Open Artifacts tools and `/open-artifacts` | `npm:pi-open-artifacts@0.26.1` |
+| Open Artifacts tools and `/open-artifacts` | `npm:pi-open-artifacts@0.26.2` |
 | Fold tool calls in the transcript (`/tidy`) | `npm:pi-tidy@0.14.0` |
 
 Chezmoi selects the notification channel from `graphical` machine data, with
@@ -26,6 +26,11 @@ configuration are not managed.
 
 `/rsi` feedback is written locally to `~/.config/pi/agent/pi-rsi/` by default.
 Chezmoi does not manage these records.
+
+Pi Tidy uses full-width user message backgrounds (`userMessageFill`) and
+shows first-token latency and output speed on the final reply (`replyMetrics`).
+`frameMessages` disables frames on compaction, branch, custom, and shell
+messages. The settings modifier preserves other `tidy` options.
 
 Open Artifacts bundles its runtime with the Pi plugin. Set `homeWorkspace` to
 `$XDG_DATA_HOME/open-artifacts` (default `~/.local/share/open-artifacts`) by
@@ -82,9 +87,10 @@ does not rebuild an existing installation; use the
 
 ## Codex tools reference
 
-The bundle depends on core `^3.1.2` and tools `^0.2.2`. Both share the
-runtime `^3.1.2` dependency range with subagent. The managed config/model
-schemas target runtime `3.1.2`, the minimum of that range. Do not add
+The bundle depends on core `^3.1.2` and tools `^0.2.2`. With Subagent 1.6.0,
+resolve core and runtime together to 3.2.0 or later. Core 3.1.2 imports a
+fast mode module that runtime 3.2.0 moved.
+The managed Codex config/model schemas target runtime `3.1.2`. Do not add
 separate core/tools or compatibility declarations: the bundle supplies the
 engine, patch, search, and image implementations.
 

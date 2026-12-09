@@ -56,7 +56,7 @@ Managed files use mode `0600`; `~/.config/pi` remains mode `0700`.
 
 | Target under `~/.config/pi/agent/` | Ownership |
 | --- | --- |
-| `settings.json` | Modifier replaces declared settings; preserves unknown/runtime keys and other codemode options. |
+| `settings.json` | Modifier replaces declared settings and preserves unknown/runtime keys and other codemode and Tidy options. |
 | `models.json`, `keybindings.json` | Declarative provider/model metadata and key bindings; no API keys in models. |
 | `themes/chezmoi-dark.json` | Optional dark theme with teal accents. |
 | `auth.json` | Modifier merges [managed command references](pi-authentication.md#credential-ownership); all other credentials and extra fields remain local. |
