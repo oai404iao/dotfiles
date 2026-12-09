@@ -173,6 +173,11 @@ chat/hc-bot/**/__pycache__/
 .agents/.skill-lock.json
 .local/state/skills/.skill-lock.json
 
+# Open Artifacts owns runtime data and artifact contents.
+.agents/open-artifacts/*
+!.agents/open-artifacts/settings.json
+.local/share/open-artifacts/
+
 # SSH private material, host trust, and local extensions.
 {{- if not $sshAgent }}
 .config/environment.d/20-rbw-ssh-agent.conf

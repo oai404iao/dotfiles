@@ -14,6 +14,7 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 | Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.5.3` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
+| Open Artifacts tools and `/open-artifacts` | `npm:pi-open-artifacts@0.26.1` |
 | Fold tool calls in the transcript (`/tidy`) | `npm:pi-tidy@0.14.0` |
 
 Chezmoi selects the notification channel from `graphical` machine data, with
@@ -25,6 +26,16 @@ configuration are not managed.
 
 `/rsi` feedback is written locally to `~/.config/pi/agent/pi-rsi/` by default.
 Chezmoi does not manage these records.
+
+Open Artifacts bundles its runtime with the Pi plugin. Set `homeWorkspace` to
+`$XDG_DATA_HOME/open-artifacts` (default `~/.local/share/open-artifacts`) by
+applying its settings. The modifier preserves other settings. Existing
+artifacts stay where they are.
+
+```sh
+mkdir -p -- ~/.agents/open-artifacts
+chezmoi apply --exclude=scripts,encrypted ~/.agents/open-artifacts/settings.json
+```
 
 Upgrade and restart the host Pi before installing these packages if it does
 not meet the [host requirements](pi.md#before-starting-pi). Updating a nested

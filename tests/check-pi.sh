@@ -178,6 +178,7 @@ common_packages = {
     "npm:@oai404iao/pi-codex-minimal-tools@5.2.2",
     "npm:@oai404iao/pi-subagent@1.5.3",
     "npm:@oai404iao/pi-rsi@0.1.0",
+    "npm:pi-open-artifacts@0.26.1",
     "npm:pi-tidy@0.14.0",
 }
 expected_defaults = {
