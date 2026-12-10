@@ -175,7 +175,8 @@ settings_modifier = source_dir / "modify_private_settings.json.tmpl"
 notification_package = "npm:@oai404iao/pi-notify@0.2.0"
 common_packages = {
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-    "npm:@oai404iao/pi-codex-minimal-tools@5.2.2",
+    "npm:@oai404iao/pi-codex-core@3.2.0",
+    "npm:@oai404iao/pi-codex-tools@0.2.2",
     "npm:@oai404iao/pi-subagent@1.6.0",
     "npm:@oai404iao/pi-rsi@0.1.0",
     "npm:pi-open-artifacts@0.26.2",
@@ -743,7 +744,7 @@ strictDepBuilds: true
         package = (
             "pi-subagent@1.6.0"
             if relative == "private_subagent.json.tmpl"
-            else "pi-codex-runtime@3.1.2"
+            else "pi-codex-runtime@3.2.0"
         )
         schema = "models" if relative.endswith("private_models.json.tmpl") else "config"
         schema_url = f"https://unpkg.com/@oai404iao/{package}/{schema}.schema.json"
@@ -775,6 +776,7 @@ strictDepBuilds: true
                 "viewImageWorkspaceOnly",
                 "applyPatchEnabled",
                 "additionalModelIds",
+                "fastMode",
             }
             if deprecated_keys & rendered.keys():
                 raise SystemExit("Codex tools config retains deprecated settings")
@@ -787,8 +789,8 @@ strictDepBuilds: true
                 raise SystemExit("Codex tools must not invent endpoint capability declarations")
             if rendered.get("webSocketEnabled") is not True:
                 raise SystemExit("Codex tools WebSocket transport is disabled")
-            if rendered.get("fastMode") is not False:
-                raise SystemExit("Codex tools Fast mode is enabled by default")
+            if rendered["service_tier"] is not None:
+                raise SystemExit("Codex tools sets a service tier by default")
             if rendered.get("imageGeneration") is not False:
                 raise SystemExit("Codex tools image generation is enabled")
         elif relative == "extensions/pi-codex-minimal-tools/private_models.json.tmpl":
@@ -816,8 +818,12 @@ strictDepBuilds: true
             ).get("responses", {})
             parent = profiles["openai/gpt-5.6-sol"]
             astra = profiles["openai/gpt-6-astra"]
+            if any("fast" in profile for profile in profiles.values()):
+                raise SystemExit("Codex profiles retain the retired Fast setting")
+            if parent.get("serviceTierCostMultipliers") != {"priority": 2}:
+                raise SystemExit("Codex priority service tier cost multiplier changed unexpectedly")
             # Bundled Astra fields override extends; pin them explicitly to retain Lite.
-            for field in ("responses", "tools", "compaction", "fast"):
+            for field in ("responses", "tools", "compaction", "serviceTierCostMultipliers"):
                 if astra.get(field) != parent.get(field):
                     raise SystemExit(f"GPT-6 Astra does not explicitly preserve Lite {field}")
             if any("endpoint" in profile.get("responses", {}) for profile in profiles.values()):

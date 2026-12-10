@@ -10,7 +10,8 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 | Purpose | Declaration |
 | --- | --- |
 | Structured questions | `npm:@juicesharp/rpiv-ask-user-question@2.16.0` |
-| Codex tools and provider integration | `npm:@oai404iao/pi-codex-minimal-tools@5.2.2` |
+| Codex Responses engine | `npm:@oai404iao/pi-codex-core@3.2.0` |
+| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.2.2` |
 | Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.6.0` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
@@ -59,9 +60,9 @@ not meet the [host requirements](pi.md#before-starting-pi). Updating a nested
    chezmoi apply --exclude=scripts,encrypted ~/.config/pi/agent/settings.json
    ```
 
-3. Reconcile/install packages deliberately. Upgrade Codex tools and subagent
-   together because they share the same Codex runtime. Use the package
-   declarations above with `pi install <declaration> --no-approve`.
+3. Use the package declarations above with
+   `pi install <declaration> --no-approve`. When upgrading Codex or subagent,
+   verify that both resolve a compatible Codex runtime.
    Installation may access the registry and execute approved dependency code;
    it is not an offline configuration check. `--no-approve` skips trust-gated
    project resources, not package-code execution.
@@ -87,12 +88,16 @@ does not rebuild an existing installation; use the
 
 ## Codex tools reference
 
-The bundle depends on core `^3.1.2` and tools `^0.2.2`. With Subagent 1.6.0,
-resolve core and runtime together to 3.2.0 or later. Core 3.1.2 imports a
-fast mode module that runtime 3.2.0 moved.
-The managed Codex config/model schemas target runtime `3.1.2`. Do not add
-separate core/tools or compatibility declarations: the bundle supplies the
-engine, patch, search, and image implementations.
+Core and Tools load as separate Pi extensions and share Runtime `3.2.0`.
+Runtime is an npm dependency and owns the managed config/model schemas.
+Tools supplies patching, web search, and image generation. Both extensions
+read `extensions/pi-codex-minimal-tools/{config,models}.json`.
+
+When migrating from the bundle, back up `settings.json`, both shared Codex
+JSON files, and `npm/`. Install the Core and Tools pins, then run
+`pi remove npm:@oai404iao/pi-codex-minimal-tools --no-approve` while the old
+declaration is still present. Review and apply the three explicit JSON targets
+and restart Pi.
 
 The configuration preserves the adopted behavior rather than following newer
 Standard/SSE defaults:
@@ -103,7 +108,7 @@ Standard/SSE defaults:
 | Responses | Provider shim, developer system-prompt placement, automatic transport, WebSocket enabled/prewarm, automatic reasoning summaries. |
 | Tools | Custom `apply_patch`; standalone web search for text/images; parallel tool calls disabled in these profiles. |
 | Compaction | Native Responses compaction, using `compaction_trigger`. |
-| Global defaults | Enabled/auto-enabled, Unicode glyphs, Fast off, image generation off, patch rendering not deferred. |
+| Global defaults | Enabled/auto-enabled, Unicode glyphs, service tier unset, image generation off, patch rendering not deferred. |
 | Optional capabilities | `codexRequestExtensions:true`, `applyPatch:true`, `webSearch.mode:live`, `endpoint_config:[]`. |
 
 Astra repeats the parent fields explicitly because its bundled defaults can
@@ -122,9 +127,9 @@ and `gpt-image-2`; they do not enable it. Unary compaction is not selected.
 
 While `apply_patch` is active, Codex tools hides `edit`/`write` declarations
 through Pi's loadout API without disabling the tools or overriding explicit
-user exclusions. It preserves codemode. `/fast` changes session state, not
-the configured default; children follow the main session's selection. The
-profiles specify priority service with a `2` cost multiplier when Fast is used.
+user exclusions. It preserves codemode. `/service_tier priority` selects
+the priority tier for the current session. Children follow the main session's
+selection. The profiles apply a `2` cost multiplier when priority is selected.
 Historical opaque checkpoints remain protected; unknown custom-profile hashes
 fail closed instead of silently converting history to text.
 
@@ -241,7 +246,7 @@ before starting. Do not discard or regenerate the machine-local lockfile.
 
 pnpm rebuilds the isolated layout and removes stale top-level packages. Deleting
 only old Codex siblings is not a fix: jiti still cannot resolve replacements
-through an isolated layout. The bundle already supplies GPT-6.1 Sol's profile;
+through an isolated layout. Runtime already supplies GPT-6.1 Sol's profile;
 adding it to user `models.json` is not the repair. Installation data, lockfiles,
 and backups remain local and ignored. Separate
 [build approvals](#pnpm-build-approvals) govern any later lifecycle rebuild.
