@@ -92,8 +92,8 @@ remains `dark`.
 
 The enabled-model list includes `openai/gpt-5.6-sol`, `openai/gpt-6-astra`,
 `openai/gpt-6-luna`, `openai/gpt-6.1-sol`, `openai/gpt-6.1-terra`,
-`openai/gpt-6.2-sol`, `openai/gpt-6.2-astra`, `deepseek/deepseek-flash`, and
-`anthropic/claude-haiku-5-5`. It is a selection scope, not the full provider
+`openai/gpt-6.2-sol`, `openai/gpt-6.2-astra`, `openai/gpt-6.3-astra`,
+`deepseek/deepseek-flash`, and `anthropic/claude-haiku-5-5`. It is a selection scope, not the full provider
 catalog. Other Claude models and Gemini remain configured but are not in this list.
 
 Provider metadata routes `openai`, `deepseek`, and `xai` through
@@ -116,6 +116,11 @@ reasoning, a 350,000-token context and 128,000-token output limit, tool-search
 support, and explicit thinking-level and tiered price metadata. Exact values
 live in [`private_models.json`](../dot_config/private_pi/agent/private_models.json).
 These declarations do not establish live endpoint compatibility.
+
+Pi 1.9.1 needs an explicit `openai/gpt-6.3-astra` entry. The entry uses
+Responses with text/image inputs, a 350,000-token local context limit,
+128,000 output tokens, and fixed reasoning levels from `low` through `max`.
+Pricing metadata uses [OpenAI's published Standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra).
 
 ### What stays local
 

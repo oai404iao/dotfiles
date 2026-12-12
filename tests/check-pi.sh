@@ -199,6 +199,7 @@ expected_defaults = {
         "deepseek/deepseek-flash",
         "openai/gpt-6.2-sol",
         "openai/gpt-6.2-astra",
+        "openai/gpt-6.3-astra",
         "anthropic/claude-haiku-5-5",
     ],
     "npmCommand": ["pnpm", "--config.node-linker=hoisted"],
@@ -350,7 +351,7 @@ custom_openai_models = {
     model["id"]: model
     for model in openai.get("models", [])
 }
-if set(custom_openai_models) != {"gpt-5.6-sol-cyber"}:
+if set(custom_openai_models) != {"gpt-5.6-sol-cyber", "gpt-6.3-astra"}:
     raise SystemExit("unexpected custom OpenAI model inventory")
 if custom_openai_models["gpt-5.6-sol-cyber"].get("contextWindow") != 350000:
     raise SystemExit("GPT-5.6 Sol Cyber context window is not 350K")
@@ -808,9 +809,10 @@ strictDepBuilds: true
                 "openai/gpt-6.1-terra",
                 "openai/gpt-6.2-sol",
                 "openai/gpt-6.2-astra",
+                "openai/gpt-6.3-astra",
             }:
                 raise SystemExit("unexpected Codex tool profile inventory")
-            for model_id in ("openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra"):
+            for model_id in ("openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "openai/gpt-6.3-astra"):
                 if profiles[model_id] != {"id": model_id, "extends": "openai/gpt-6-astra"}:
                     raise SystemExit(f"{model_id} must inherit the GPT-6 Astra profile")
             parent_responses = profiles.get(

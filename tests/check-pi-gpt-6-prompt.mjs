@@ -38,7 +38,7 @@ const modelRuntime = await ModelRuntime.create({
 	modelsStorePath: join(cwd, "isolated-models-store.json"), refreshOnCreate: false,
 });
 const openai = fauxProvider({ provider: "openai", models: [
-	{ id: "gpt-6.2-sol" }, { id: "gpt-6-luna" }, { id: "gpt-5.6-sol" },
+	{ id: "gpt-6.2-sol" }, { id: "gpt-6.3-astra" }, { id: "gpt-5.6-sol" },
 ] });
 const other = fauxProvider({ provider: "fixture", models: [{ id: "gpt-6.2-sol" }] });
 modelRuntime.registerNativeProvider(openai.provider);
@@ -96,7 +96,7 @@ try {
 	await checkRequest(openai, "Same provider, different model family");
 	await session.setModel(other.getModel());
 	await checkRequest(other, "Same model prefix, different provider");
-	await session.setModel(openai.getModel("gpt-6-luna"));
+	await session.setModel(openai.getModel("gpt-6.3-astra"));
 	await checkRequest(openai, "Switch back to the GPT-6 family", "Updated while Pi stays open.\n");
 	writeFileSync(promptPath, " \n");
 	await checkRequest(openai, "Ignore a blank file");
