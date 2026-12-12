@@ -3,5 +3,5 @@
 > Role-level operational learnings and pitfalls for `orchestrator`. Maintained by `curator` from verified `memory_note` proposals. Keep project-specific facts in `memory/projects/`.
 
 ## Learned Patterns
-- When dispatching `pi` (`gpt-6.2-sol` / `astra`) Writers, state explicit runtime verification points and a concrete "Do NOT" exclusion list (no unrequested retry/lease state machines, no extra schema changes).
-- When `builder` (`sol`) hits `BLOCKED` after 2–3 retries on the same error, evaluate switching to `astra` (`xhigh`) or dispatching `scout` for isolated root-cause discovery rather than looping.
+- When dispatching `builder`, specify what to verify at runtime and which changes to exclude, such as unrequested retry or lease state machines and extra schema changes.
+- `builder` already runs `gpt-6.3-astra` at `xhigh`. If it reports `BLOCKED` after repeated failures, consider dispatching `scout` to investigate the cause independently before retrying.
