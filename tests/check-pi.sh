@@ -338,12 +338,11 @@ expected_context_overrides = {
     "gpt-6.1-sol": 350000,
     "gpt-6.2-sol": 350000,
     "gpt-6.2-astra": 350000,
+    "gpt-6.3-astra": 350000,
 }
-actual_context_overrides = {
-    model_id: override.get("contextWindow")
-    for model_id, override in openai.get("modelOverrides", {}).items()
-}
-if actual_context_overrides != expected_context_overrides:
+if openai.get("modelOverrides") != {
+    model_id: {"contextWindow": size} for model_id, size in expected_context_overrides.items()
+}:
     raise SystemExit("unexpected OpenAI context overrides")
 if deepseek.get("modelOverrides") != {"deepseek-flash": {"contextWindow": 350000}}:
     raise SystemExit("DeepSeek Flash context window is not 350K")
@@ -351,7 +350,7 @@ custom_openai_models = {
     model["id"]: model
     for model in openai.get("models", [])
 }
-if set(custom_openai_models) != {"gpt-5.6-sol-cyber", "gpt-6.3-astra"}:
+if set(custom_openai_models) != {"gpt-5.6-sol-cyber"}:
     raise SystemExit("unexpected custom OpenAI model inventory")
 if custom_openai_models["gpt-5.6-sol-cyber"].get("contextWindow") != 350000:
     raise SystemExit("GPT-5.6 Sol Cyber context window is not 350K")

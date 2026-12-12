@@ -63,6 +63,9 @@
         },
         "gpt-6.2-astra": {
           "contextWindow": 350000
+        },
+        "gpt-6.3-astra": {
+          "contextWindow": 350000
         }
       },
       "models": [
@@ -96,42 +99,6 @@
                 "output": 45,
                 "cacheRead": 1,
                 "cacheWrite": 12.5
-              }
-            ]
-          },
-          "contextWindow": 350000,
-          "maxTokens": 128000,
-          "compat": {
-            "supportsToolSearch": true
-          }
-        },
-        {
-          "id": "gpt-6.3-astra",
-          "name": "GPT-6.3 Astra",
-          "api": "openai-responses",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "off": null,
-            "minimal": null,
-            "low": "low",
-            "medium": "medium",
-            "high": "high",
-            "xhigh": "xhigh",
-            "max": "max"
-          },
-          "input": ["text", "image"],
-          "cost": {
-            "input": 8,
-            "output": 40,
-            "cacheRead": 0.4,
-            "cacheWrite": 10,
-            "tiers": [
-              {
-                "inputTokensAbove": 272000,
-                "input": 16,
-                "output": 60,
-                "cacheRead": 0.8,
-                "cacheWrite": 20
               }
             ]
           },

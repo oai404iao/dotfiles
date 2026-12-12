@@ -40,6 +40,16 @@ try {
 		const model = provider.getModels().find((entry) => entry.id === modelId);
 		assert.ok(model, `${id}/${modelId} missing`);
 		assert.equal(model.api, api);
+		if (id === "openai") {
+			const native = base.getModels().find((entry) => entry.id === modelId);
+			assert.ok(native, "GPT-6.3 Astra requires the Pi 1.10.0 or newer catalog");
+			assert.equal(model.contextWindow, 350000);
+			assert.equal(model.maxTokens, 128000);
+			assert.deepEqual(model.thinkingLevelMap, native.thinkingLevelMap);
+			assert.deepEqual(model.cost, native.cost);
+			assert.deepEqual(model.compat, native.compat);
+			assert.deepEqual(model.inputLimits, native.inputLimits);
+		}
 		const requests = [];
 		const apiKey = "synthetic-provider-key";
 		globalThis.fetch = async (input, options) => {
@@ -59,7 +69,11 @@ try {
 		if (id !== "google") {
 			const payload = await request.json();
 			assert.equal(payload.model, modelId);
-			if (id === "openai") assert.equal(payload.reasoning.effort, "high");
+			if (id === "openai") {
+				// Native Astra keeps the cache prefix stable and sends effort changes in input.
+				assert.equal(payload.reasoning.effort, "medium");
+				assert.deepEqual(payload.input.at(-1), { type: "configuration_update", reasoning: { effort: "high" } });
+			}
 		}
 		assert.equal(result.stopReason, "error");
 		assert.match(result.errorMessage, /synthetic transport capture/);

@@ -20,7 +20,8 @@ Their default `~/.pi/agent` paths differ from this environment's XDG paths.
 
 ### Before starting Pi
 
-The pinned extensions require **Pi 1.5.2 or newer and Node.js 22.19 or newer**.
+The default model requires **Pi 1.10.0 or newer** for its bundled catalog entry.
+The pinned extensions require **Node.js 22.19 or newer**.
 For the system-managed Arch installation, upgrade with `sudo pacman -Syu pi`;
 fully exit and restart Pi afterward. `/reload` cannot upgrade the running host
 SDK. Package versions and transitive dependencies are separate concerns; see
@@ -106,7 +107,7 @@ provider URL test captures the final SDK requests with a synthetic key and
 mocked fetch.
 
 Model overrides retain built-in metadata while setting a 350,000-token context
-for GPT-5.6 Luna/Sol/Terra, GPT-6 Astra/Luna/Sol, GPT-6.1 Sol, GPT-6.2 Sol/Astra,
+for GPT-5.6 Luna/Sol/Terra, GPT-6 Astra/Luna/Sol, GPT-6.1 Sol, GPT-6.2 Sol/Astra, GPT-6.3 Astra,
 and DeepSeek Flash, and a 300,000-token context for Claude Opus/Sonnet 5.5.
 Claude Haiku 5.5 uses a 160,000-token context and disables mid-conversation
 system messages, tool additions, and effort changes.
@@ -117,10 +118,11 @@ support, and explicit thinking-level and tiered price metadata. Exact values
 live in [`private_models.json`](../dot_config/private_pi/agent/private_models.json).
 These declarations do not establish live endpoint compatibility.
 
-Pi 1.9.1 needs an explicit `openai/gpt-6.3-astra` entry. The entry uses
-Responses with text/image inputs, a 350,000-token local context limit,
-128,000 output tokens, and fixed reasoning levels from `low` through `max`.
-Pricing metadata uses [OpenAI's published Standard rates](https://developers.openai.com/api/docs/models/gpt-6.3-astra).
+[Pi 1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0) supplies
+`openai/gpt-6.3-astra`. Only its context window differs from the bundled
+catalog. Pi supplies pricing, input limits, and reasoning levels. Its Responses
+adapter sends the selected effort in a `configuration_update` input item.
+The [Codex Lite profile](pi-packages.md#codex-tools-reference) remains separate.
 
 ### What stays local
 
