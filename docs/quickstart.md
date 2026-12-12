@@ -44,8 +44,9 @@ system packages, change your login shell, or enable desktop services.
 
 ## 3. Prepare secrets privately
 
-Configure the local `rbw` client for the intended vault, then run the steps
-appropriate for a new device:
+On a new device, configure `rbw` locally for the intended vault first. Its
+managed account settings are encrypted with the age identity stored in that
+vault. Run the steps appropriate for the device:
 
 ```sh
 rbw register
@@ -72,8 +73,7 @@ Pi needs these credential items, depending on the selected features:
 | Headless notifications | `pi telegram bot token`, `pi telegram chat id` |
 
 SSH clients need the native Bitwarden SSH key items described in
-[SSH](ssh.md). Use rbw's default one-hour inactivity timeout; see
-[agent lifecycle](ssh.md#agent-lifecycle) if this machine overrides it.
+[SSH](ssh.md).
 
 ## 4. Prepare selected components
 
@@ -100,7 +100,7 @@ git diff --check
 ```
 
 The suite uses fake vault values and isolated rendering. The explicit private
-check also validates real age-encrypted Git/SSH payloads without printing them
+check also validates real age-encrypted Git, SSH, and rbw payloads without printing them
 or contacting the vault. It does not prove the ciphertext's author is trusted.
 Review the source revision too.
 
@@ -116,6 +116,8 @@ each known sanitized component. Do not use a full-HOME apply as a shortcut.
 
 Some targets need a different procedure:
 
+- **rbw:** review the [managed account and agent lifecycle](ssh.md#agent-lifecycle)
+  before applying the encrypted modifier to the default profile.
 - **Pi auth:** exit active Pi processes, privately back up existing auth data
   outside both the source and retained agent scratch, review the modifier,
   and use the [auth-only apply](pi.md#apply-authentication-references-safely).

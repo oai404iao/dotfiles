@@ -105,12 +105,25 @@ preserving an existing `SSH_AUTH_SOCK`, such as a forwarded agent. There is
 no managed systemd service or automatic unlock. `rbw unlock` starts the
 background agent when necessary.
 
-Use the default one-hour inactivity timeout. If the machine previously set an
-explicit timeout, restore the default once:
+The default rbw profile uses `~/.config/rbw/config.json` with mode `0600`.
+The age-encrypted modifier supplies `email`, `base_url`, `identity_url`,
+`ui_url`, and `notifications_url` on every apply. A JSON `null` clears a
+local endpoint override so rbw can derive its default. The shared template
+sets `lock_timeout` to 86400 seconds (24 hours). It preserves other fields,
+including `sync_interval`, `sso_id`, `client_cert_path`, and any existing
+`pinentry` setting. The local rbw fork ignores `pinentry`.
+
+This configuration applies independently of `sshAgent`. After restoring the
+age identity, review the source revision, back up any existing config privately,
+and check and apply the target without displaying a decrypted diff:
 
 ```sh
-rbw config unset lock_timeout
+CHECK_PRIVATE_CONFIG=1 ./tests/check-rbw.sh
+chezmoi apply --exclude=scripts "$HOME/.config/rbw/config.json"
 ```
+
+The agent reads the inactivity timeout at startup. A running agent keeps its
+current timeout until its next start. Applying the file leaves the agent running.
 
 Before signing, explicitly synchronize/unlock and inspect the selected agent:
 
@@ -120,7 +133,7 @@ rbw unlock
 ssh-add -l
 ```
 
-The default 3600-second timeout slides after successful unlocks, secret
+The inactivity timeout slides after successful unlocks, secret
 decryptions (such as `rbw get`), and SSH identity listing/signing. Status
 queries (`rbw unlocked`), sync, and version checks do not reset it. Expiry or
 an explicit lock clears in-memory vault keys but leaves the agent running.

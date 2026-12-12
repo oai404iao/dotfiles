@@ -5,7 +5,7 @@
 # Common: bootstrap, managed shell/Git/SSH configuration, and source checks.
 git                    # Chezmoi source, Git identity, Neovim plugin bootstrap.
 chezmoi                # Render and apply the dotfiles.
-age                    # Decrypt the versioned SSH/Git configuration.
+age                    # Decrypt the versioned SSH, Git, and rbw configuration.
 rbw                    # Bitwarden references and optional rbw SSH agent.
 openssh                # SSH client/server identities and ssh-keygen checks.
 systemd                # User services, loginctl and busctl (normally in Arch base).
@@ -13,7 +13,7 @@ python                 # Chezmoi modifiers, helpers, and offline tests.
 bash                   # Managed Bash and helper scripts.
 zsh                    # Managed Zsh; both shells are needed by check-source.sh.
 sudo                   # CLI privilege escalation, including sudo -A.
-pinentry               # pinentry-curses selected by the rbw configuration.
+pinentry               # Password prompts for upstream rbw. The local fork uses the terminal.
 coreutils              # rm, realpath, stat, install, timeout, etc.
 util-linux             # flock and rfkill in desktop helpers.
 findutils              # Source validation and helper scripts.

@@ -12,7 +12,7 @@ For ownership categories, see [How it works](how-it-works.md#decide-who-owns-a-f
 | Pi `auth.json` | Review the modifier source; never diff the destination |
 | Existing Pi `models.json` that might contain keys | Private backup and direct sanitization, not a diff |
 | Telegram config | Fake-secret rendering for tests; explicit private apply for deployment |
-| Encrypted SSH/Git targets | Trusted no-output validation and source commit review |
+| Encrypted SSH, Git, and rbw targets | Trusted no-output validation and source commit review |
 
 `--skip-secrets` skips secret-template rendering. It is not a redaction filter
 for credentials already in a destination file. It also does not exclude native

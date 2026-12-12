@@ -49,7 +49,7 @@ via Pi so it is not sent to the new endpoint. Command Code's Jev classifier
 needs a Command Code key, not a direct TypeSafe or Spiredive key.
 
 The `rbw unlocked` gate fails without requesting a password when the vault is
-locked, avoiding unattended pinentry prompts during Pi key resolution. Unlock
+locked, avoiding unattended prompts during Pi key resolution. Unlock
 explicitly in an interactive terminal before starting Pi. The check and fetch
 are separate operations: a lock between them can still make `rbw get` prompt.
 
@@ -99,8 +99,8 @@ three of its providers after one successful resolution; Command Code resolves
 independently.
 
 Keep `rbw` unlocked for that first lookup in each new Pi process, including
-independently launched subagents. A later `rbw lock`, or rbw's default one-hour
-timeout, does not revoke an already cached key. Exit Pi to discard the copy.
+independently launched subagents. Pi retains a cached key after `rbw lock` or
+an [agent timeout](ssh.md#agent-lifecycle). Exit Pi to discard the copy.
 If the first lookup fails, unlock `rbw` and restart Pi; retrying inside the same
 process will reuse the failure. Keys are not exported into the general login
 environment or automatically inherited by unrelated shell tools.

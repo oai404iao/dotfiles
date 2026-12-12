@@ -32,7 +32,7 @@ Python 3 and, where needed, Bash, Zsh, Git, age, and chezmoi. Node.js and the
 installed Pi runtime enable the offline Jev checks. The source wrapper checks
 shell syntax and runs each domain suite; it does not apply to your real HOME.
 
-Git and SSH checks use fixtures and, by default, also validate real encrypted
+Git, SSH, and rbw checks use fixtures and, by default, also validate real encrypted
 payloads when the configured age identity exists. Force or disable that part
 explicitly with `CHECK_PRIVATE_CONFIG=1` or `0`; `auto` is the default. The
 trusted publication/apply gate is:
@@ -69,7 +69,7 @@ iterating; they do not replace the required complete source check.
 | Tether policy and service drop-ins | `./tests/check-tether.sh` |
 | Secret Service activation | `./tests/check-keyring.sh` |
 
-Use `CHECK_PRIVATE_CONFIG=1` with Git/SSH checks when real ciphertext changes.
+Use `CHECK_PRIVATE_CONFIG=1` with Git, SSH, and rbw checks when real ciphertext changes.
 The public check scans all locally reachable history as well as pending files;
 deleting plaintext only at the tip is insufficient.
 
