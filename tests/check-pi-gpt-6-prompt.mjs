@@ -38,7 +38,8 @@ const modelRuntime = await ModelRuntime.create({
 	modelsStorePath: join(cwd, "isolated-models-store.json"), refreshOnCreate: false,
 });
 const openai = fauxProvider({ provider: "openai", models: [
-	{ id: "gpt-6.2-sol" }, { id: "gpt-6.3-astra" }, { id: "gpt-5.6-sol" },
+	{ id: "gpt-6.2-sol" }, { id: "gpt-6.2-astra" }, { id: "gpt-6.3-astra" },
+	{ id: "gpt-6.3-astra-preview" }, { id: "gpt-5.6-sol" },
 ] });
 const other = fauxProvider({ provider: "fixture", models: [{ id: "gpt-6.2-sol" }] });
 modelRuntime.registerNativeProvider(openai.provider);
@@ -92,12 +93,16 @@ try {
 	turnSection = "Changed companion instructions.";
 	writeFileSync(promptPath, "Updated while Pi stays open.\n");
 	await checkRequest(openai, "Read the updated file", "Updated while Pi stays open.\n");
+	await session.setModel(openai.getModel("gpt-6.3-astra"));
+	await checkRequest(openai, "Skip the extension prompt for GPT-6.3 Astra", "", true);
+	await session.setModel(openai.getModel("gpt-6.3-astra-preview"));
+	await checkRequest(openai, "Keep matching longer model IDs", "Updated while Pi stays open.\n");
 	await session.setModel(openai.getModel("gpt-5.6-sol"));
 	await checkRequest(openai, "Same provider, different model family");
 	await session.setModel(other.getModel());
 	await checkRequest(other, "Same model prefix, different provider");
-	await session.setModel(openai.getModel("gpt-6.3-astra"));
-	await checkRequest(openai, "Switch back to the GPT-6 family", "Updated while Pi stays open.\n");
+	await session.setModel(openai.getModel("gpt-6.2-astra"));
+	await checkRequest(openai, "Switch back to GPT-6.2 Astra", "Updated while Pi stays open.\n");
 	writeFileSync(promptPath, " \n");
 	await checkRequest(openai, "Ignore a blank file");
 	unlinkSync(promptPath);

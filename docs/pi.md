@@ -62,7 +62,7 @@ Managed files use mode `0600`; `~/.config/pi` remains mode `0700`.
 | `auth.json` | Modifier merges [managed command references](pi-authentication.md#credential-ownership); all other credentials and extra fields remain local. |
 | `subagent.json`, `agents/{scout,reviewer,worker}.md` | User-scoped runtime policy and role definitions. |
 | `extensions/jev.ts` | Command Code classifier registration. |
-| `extensions/gpt-6-prompt.ts` | Appends the [GPT-6 prompt](pi-agents.md#gpt-6-prompt) for the selected OpenAI GPT-6 family. |
+| `extensions/gpt-6-prompt.ts` | Appends the [GPT-6 prompt](pi-agents.md#gpt-6-prompt) for OpenAI GPT-6 models except `gpt-6.3-astra`. |
 | `extensions/pi-codex-minimal-tools/{config,models}.json` | Codex capabilities and model profiles. |
 | `extensions/pi-notify/config.json` | Notification channel template; headless mode contains plaintext Telegram credentials. |
 | `npm/pnpm-workspace.yaml` | Modifier merges exact reviewed build approvals, not installation state. |

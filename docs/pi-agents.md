@@ -325,7 +325,7 @@ children. Use `/reload` or a new Pi session for updated context files.
 ## GPT-6 prompt
 
 At the start of each run, `gpt-6-prompt.ts` reads `~/.agents/prompts/gpt-6.2.md`
-when the selected provider is `openai` and the model ID starts with `gpt-6`.
+for `openai` model IDs starting with `gpt-6`, except the exact ID `gpt-6.3-astra`.
 It adds the file to Pi's `--append-system-prompt` input in `before_agent_start`,
 after any existing append text. Tool follow-up requests reuse that run's
 addendum. Model switches and file edits take effect at the start of the next
