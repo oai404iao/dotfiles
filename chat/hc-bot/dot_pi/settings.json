@@ -1,6 +1,6 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
-  "defaultProvider": "anthropic",
-  "defaultModel": "claude-haiku-5-5",
+  "defaultProvider": "openai",
+  "defaultModel": "gpt-6.3-astra",
   "defaultThinkingLevel": "medium"
 }
