@@ -267,12 +267,10 @@ context, not instead of repository `AGENTS.md`. A same-directory
 `AGENTS.override.md` takes precedence over that directory's managed file;
 review an override if the expected rules do not appear.
 
-The coding principles adapt the upstream
-[`coding-principles.md`](https://github.com/oai404iao/my_skills/blob/main/prompts/coding-principles.md):
-stay in scope, make local changes, resolve low-risk uncertainty pragmatically,
-and verify/report honestly. The tool defaults prefer `uv` for Python (including
-one-off dependencies), and `pnpm`/`pnpm dlx` over `npm`/`npx`, without replacing
-explicit project requirements, canonical scripts, or lockfiles.
+The global instructions call for `unslop` when writing docs and memory.
+The tool defaults prefer `uv` for Python (including one-off dependencies)
+and `pnpm`/`pnpm dlx` for Node.js. Explicit project requirements, canonical
+scripts, and lockfiles take precedence.
 
 ### Scratch policy
 
