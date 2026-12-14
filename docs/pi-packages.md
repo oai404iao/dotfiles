@@ -10,8 +10,8 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 | Purpose | Declaration |
 | --- | --- |
 | Structured questions | `npm:@juicesharp/rpiv-ask-user-question@2.16.0` |
-| Codex Responses engine | `npm:@oai404iao/pi-codex-core@3.2.0` |
-| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.2.2` |
+| Codex Responses engine | `npm:@oai404iao/pi-codex-core@3.2.1` |
+| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.3.1` |
 | Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.6.0` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
@@ -104,7 +104,7 @@ Standard/SSE defaults:
 
 | Area | Managed contract |
 | --- | --- |
-| Model profiles | GPT-5.6 Sol is the Lite parent; GPT-6 Astra/Luna/Sol extend it. GPT-6.1 Terra, GPT-6.2 Sol/Astra, and GPT-6.3 Astra extend GPT-6 Astra. GPT-6.1 Sol is supplied by the bundle. |
+| Model profiles | GPT-5.6 Sol is the Lite parent; GPT-6 Astra/Luna/Sol extend it. GPT-6.1 Terra, GPT-6.2 Sol/Astra, and GPT-6.3 Astra extend GPT-6 Astra. Runtime supplies GPT-6.1 Sol. |
 | Responses | Provider shim, developer system-prompt placement, automatic transport, WebSocket enabled/prewarm, automatic reasoning summaries. |
 | Tools | Custom `apply_patch`; standalone web search for text/images; parallel tool calls disabled in these profiles. |
 | Compaction | Native Responses compaction, using `compaction_trigger`. |
@@ -127,8 +127,8 @@ and `gpt-image-2`; they do not enable it. Unary compaction is not selected.
 
 While `apply_patch` is active, Codex tools hides `edit`/`write` declarations
 through Pi's loadout API without disabling the tools or overriding explicit
-user exclusions. It preserves codemode. `/service_tier priority` selects
-the priority tier for the current session. Children follow the main session's
+user exclusions. It preserves codemode. Run `/service_tier` and select
+`priority` for the current session. Children follow the main session's
 selection. The profiles apply a `2` cost multiplier when priority is selected.
 Historical opaque checkpoints remain protected; unknown custom-profile hashes
 fail closed instead of silently converting history to text.

@@ -175,8 +175,8 @@ settings_modifier = source_dir / "modify_private_settings.json.tmpl"
 notification_package = "npm:@oai404iao/pi-notify@0.2.0"
 common_packages = {
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-    "npm:@oai404iao/pi-codex-core@3.2.0",
-    "npm:@oai404iao/pi-codex-tools@0.2.2",
+    "npm:@oai404iao/pi-codex-core@3.2.1",
+    "npm:@oai404iao/pi-codex-tools@0.3.1",
     "npm:@oai404iao/pi-subagent@1.6.0",
     "npm:@oai404iao/pi-rsi@0.1.0",
     "npm:pi-open-artifacts@0.26.2",
