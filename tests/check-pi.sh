@@ -30,8 +30,8 @@ expected = {
     "exact_agents/private_comment-sicko.md",
     "exact_agents/private_poteto-agent.md",
     "extensions/hc-session-index.ts",
-    "extensions/pi-codex-minimal-tools/private_config.json.tmpl",
-    "extensions/pi-codex-minimal-tools/private_models.json.tmpl",
+    "extensions/pi-codex/private_config.json.tmpl",
+    "extensions/pi-codex/private_models.json.tmpl",
     "extensions/pi-notify/private_config.json.tmpl",
     "extensions/private_gpt-6-prompt.ts",
     "extensions/private_jev.ts",
@@ -175,9 +175,9 @@ settings_modifier = source_dir / "modify_private_settings.json.tmpl"
 notification_package = "npm:@oai404iao/pi-notify@0.2.0"
 common_packages = {
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-    "npm:@oai404iao/pi-codex-core@3.2.1",
-    "npm:@oai404iao/pi-codex-tools@0.3.1",
-    "npm:@oai404iao/pi-subagent@1.6.0",
+    "npm:@oai404iao/pi-codex-core@4.0.0",
+    "npm:@oai404iao/pi-codex-tools@0.4.0",
+    "npm:@oai404iao/pi-subagent@1.6.1",
     "npm:@oai404iao/pi-rsi@0.1.0",
     "npm:pi-open-artifacts@0.26.2",
     "npm:pi-tidy@0.14.0",
@@ -730,8 +730,8 @@ strictDepBuilds: true
 
     templates = (
         "private_subagent.json.tmpl",
-        "extensions/pi-codex-minimal-tools/private_config.json.tmpl",
-        "extensions/pi-codex-minimal-tools/private_models.json.tmpl",
+        "extensions/pi-codex/private_config.json.tmpl",
+        "extensions/pi-codex/private_models.json.tmpl",
     )
     for relative in templates:
         result = subprocess.run(
@@ -742,9 +742,9 @@ strictDepBuilds: true
         )
         rendered = load_json(result.stdout)
         package = (
-            "pi-subagent@1.6.0"
+            "pi-subagent@1.6.1"
             if relative == "private_subagent.json.tmpl"
-            else "pi-codex-runtime@3.2.0"
+            else "pi-codex-runtime@4.0.0"
         )
         schema = "models" if relative.endswith("private_models.json.tmpl") else "config"
         schema_url = f"https://unpkg.com/@oai404iao/{package}/{schema}.schema.json"
@@ -762,7 +762,7 @@ strictDepBuilds: true
             }
             if rendered != expected_subagent:
                 raise SystemExit("Pi subagent asynchronous multi-agent configuration changed unexpectedly")
-        elif relative == "extensions/pi-codex-minimal-tools/private_config.json.tmpl":
+        elif relative == "extensions/pi-codex/private_config.json.tmpl":
             deprecated_keys = {
                 "directImageApiFallback",
                 "nativeProviderTools",
@@ -793,7 +793,7 @@ strictDepBuilds: true
                 raise SystemExit("Codex tools sets a service tier by default")
             if rendered.get("imageGeneration") is not False:
                 raise SystemExit("Codex tools image generation is enabled")
-        elif relative == "extensions/pi-codex-minimal-tools/private_models.json.tmpl":
+        elif relative == "extensions/pi-codex/private_models.json.tmpl":
             profiles = {
                 profile["id"]: profile
                 for profile in rendered["models"]

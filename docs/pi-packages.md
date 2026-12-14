@@ -10,9 +10,9 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 | Purpose | Declaration |
 | --- | --- |
 | Structured questions | `npm:@juicesharp/rpiv-ask-user-question@2.16.0` |
-| Codex Responses engine | `npm:@oai404iao/pi-codex-core@3.2.1` |
-| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.3.1` |
-| Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.6.0` |
+| Codex Responses engine | `npm:@oai404iao/pi-codex-core@4.0.0` |
+| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.4.0` |
+| Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.6.1` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
 | Open Artifacts tools and `/open-artifacts` | `npm:pi-open-artifacts@0.26.2` |
@@ -88,16 +88,17 @@ does not rebuild an existing installation; use the
 
 ## Codex tools reference
 
-Core and Tools load as separate Pi extensions and share Runtime `3.2.0`.
+Core and Tools load as separate Pi extensions and share Runtime `4.0.0`.
 Runtime is an npm dependency and owns the managed config/model schemas.
 Tools supplies patching, web search, and image generation. Both extensions
-read `extensions/pi-codex-minimal-tools/{config,models}.json`.
+read `extensions/pi-codex/{config,models}.json`.
 
-When migrating from the bundle, back up `settings.json`, both shared Codex
-JSON files, and `npm/`. Install the Core and Tools pins, then run
-`pi remove npm:@oai404iao/pi-codex-minimal-tools --no-approve` while the old
-declaration is still present. Review and apply the three explicit JSON targets
-and restart Pi.
+Before upgrading, back up `settings.json`, `subagent.json`, `npm/`, and both
+JSON files under `extensions/pi-codex-minimal-tools/`. Reconcile local edits
+with the managed files before applying the new paths. Runtime 4 reads only
+the new directory. Leave `pi-codex-minimal-tools/installation_id` at the
+agent root. Start a fresh Pi session and check `/codex doctor` before retiring
+the old files. Use `/codex` to review settings.
 
 The configuration preserves the adopted behavior rather than following newer
 Standard/SSE defaults:
@@ -240,7 +241,7 @@ before starting. Do not discard or regenerate the machine-local lockfile.
 3. Offline install requires every locked package in the local store. If one
    is missing, keep the backup and deliberately retry without `--offline`
    only when registry access is authorized.
-4. Restart Pi. On `openai/gpt-6.1-sol`, run `/codex-minimal-tools:doctor`:
+4. Restart Pi. On `openai/gpt-6.1-sol`, run `/codex doctor`:
    the model profile should not be `(none)`, and the provider shim and
    `apply_patch` should be active.
 
