@@ -104,6 +104,7 @@ secrets/
 .local/state/agents/tmp/
 
 # hc-bot runtime state, local credentials, and git history remain machine-local.
+.local/state/hc-bot/session-index.jsonl
 chat/hc-bot/.git/
 chat/hc-bot/.agents/plugins/
 chat/hc-bot/memory/active-tasks/
