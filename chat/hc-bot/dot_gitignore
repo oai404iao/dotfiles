@@ -2,3 +2,4 @@
 /sudo-password.local
 /.agents/plugins/mindwtr/
 __pycache__/
+/.local/
