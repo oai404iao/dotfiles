@@ -179,7 +179,7 @@ common_packages = {
     "npm:@oai404iao/pi-codex-tools@0.4.0",
     "npm:@oai404iao/pi-subagent@1.6.1",
     "npm:@oai404iao/pi-rsi@0.1.0",
-    "npm:pi-open-artifacts@0.26.2",
+    "npm:pi-open-artifacts@0.30.0",
     "npm:pi-tidy@0.14.0",
 }
 expected_defaults = {
