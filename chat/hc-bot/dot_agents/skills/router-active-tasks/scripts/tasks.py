@@ -3,34 +3,21 @@
 # dependencies = ["PyYAML"]
 # ///
 import argparse
-import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 import uuid
 
 import yaml
 
-DEFAULT_DIR = Path(__file__).resolve().parents[4] / "memory" / "active-tasks"
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "scripts"))
+from check_hc_bot import UniqueLoader
+from memory_write import digest, locked, replace
+from memory_status import ACTIVE_STATUSES, CLOSED_STATUSES
+
+DEFAULT_DIR = ROOT / "memory" / "active-tasks"
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]+\Z")
-
-
-class UniqueLoader(yaml.SafeLoader):
-    pass
-
-
-def mapping(loader, node):
-    result = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node)
-        if key in result:
-            raise ValueError(f"duplicate YAML key: {key}")
-        result[key] = loader.construct_object(value_node)
-    return result
-
-
-UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
 
 
 def identifier(value):
@@ -51,7 +38,7 @@ def read_all(directory):
         return records
     for path in sorted(directory.glob("*.md")):
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_bytes().decode("utf-8")
             parts = text.split("\n", 1)
             if len(parts) != 2 or parts[0].rstrip("\r") != "---":
                 raise ValueError("missing YAML frontmatter")
@@ -109,16 +96,29 @@ def edit_body(body, title, content):
     return body
 
 
-def atomic_write(path, text):
-    name = None
-    try:
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as f:
-            name = f.name
-            f.write(text)
-        os.replace(name, path)
-    finally:
-        if name and os.path.exists(name):
-            os.unlink(name)
+def create(args, directory):
+    if args.command == 'block':
+        key = repr((args.object, args.source))
+        task_id = 'task-' + uuid.uuid5(uuid.NAMESPACE_URL, key).hex
+        meta = dict(id=task_id, type='active', router=args.router, workers=[], status='blocked',
+                    keywords=[args.object], verified=None, source=args.source)
+        body = title_line('撤回待处理：' + args.object) + f'\n失效范围：{args.scope}\n待处理原文位置：{args.target}\n'
+    else:
+        task_id = 'task-' + uuid.uuid4().hex
+        meta = dict(id=task_id, type='active', router=args.router, workers=args.worker or [],
+                    status=args.status, keywords=args.keyword or [], verified=args.verified, source=args.source)
+        body = edit_body('', args.title, args.body_file.read_text(encoding='utf-8') if args.body_file else '')
+    path = directory / (task_id + '.md')
+    with locked(path, directory / '.locks') as current:
+        if current is not None:
+            if args.command != 'block':
+                raise ValueError('task already exists')
+            _, existing, old_body, _ = read_all(directory)[task_id]
+            if existing['status'] != 'blocked' or existing['source'] != args.source or old_body != body:
+                raise ValueError(f'conflicting withdrawal: review {task_id}')
+        else:
+            replace(path, current, render(meta, body).encode())
+    print(task_id)
 
 
 def fields(parser, update=False):
@@ -126,7 +126,7 @@ def fields(parser, update=False):
     parser.add_argument('--router')
     parser.add_argument('--worker', action='append')
     parser.add_argument('--keyword', action='append')
-    parser.add_argument('--status', default=None if update else 'pending')
+    parser.add_argument('--status', choices=ACTIVE_STATUSES, default=None if update else 'pending')
     parser.add_argument('--source')
     parser.add_argument('--verified')
     parser.add_argument('--body-file', type=Path)
@@ -140,20 +140,30 @@ def main():
     parser.add_argument('--directory', type=Path, default=DEFAULT_DIR)
     sub = parser.add_subparsers(dest='command', required=True)
     fields(sub.add_parser('add'))
+    block = sub.add_parser('block', help='record a withdrawal without an assigned worker')
+    for field in ('object', 'scope', 'source', 'target', 'router'):
+        block.add_argument('--' + field, required=True, type=nonempty)
     update = sub.add_parser('update'); update.add_argument('id'); fields(update, True)
-    status = sub.add_parser('status'); status.add_argument('id'); status.add_argument('state')
+    status = sub.add_parser('status'); status.add_argument('id'); status.add_argument('state', choices=ACTIVE_STATUSES)
     search = sub.add_parser('search')
+    search.add_argument("--all", action="store_true", help="include done and cancelled tasks")
     search.add_argument('--id'); search.add_argument('--router', action='append'); search.add_argument('--worker', action='append'); search.add_argument('--status', action='append'); search.add_argument('keywords', nargs='*')
-    for cmd in ('show', 'delete'):
-        sub.add_parser(cmd).add_argument('id')
+    sub.add_parser('show').add_argument('id')
+    delete = sub.add_parser('delete')
+    delete.add_argument('id')
+    for cmd in (update, status, delete):
+        cmd.add_argument('--expect', help='SHA256 of task at review time')
     args = parser.parse_args()
     try:
         if getattr(args, 'id', None) is not None:
             identifier(args.id)
+        args.directory = args.directory.resolve()
         records = read_all(args.directory)
         if args.command == 'search':
             found = []
             for _, m, body, text in records.values():
+                if not (args.all or args.id or args.status) and m["status"] in CLOSED_STATUSES:
+                    continue
                 if args.id and m['id'] != args.id: continue
                 if args.router and m['router'] not in args.router: continue
                 if args.worker and not any(w in m['workers'] for w in args.worker): continue
@@ -167,39 +177,39 @@ def main():
                 sys.stdout.write(text)
                 if not text.endswith('\n'): print()
             return 0
-        if args.command == 'add':
-            meta = dict(id='task-' + uuid.uuid4().hex, type='active', router=args.router, workers=args.worker or [], status=nonempty(args.status), keywords=args.keyword or [], verified=args.verified, source=args.source)
-            body = edit_body('', args.title, args.body_file.read_text(encoding='utf-8') if args.body_file else '')
-            args.directory.mkdir(parents=True, exist_ok=True)
-            while True:
-                path = args.directory / (meta['id'] + '.md')
-                try:
-                    with path.open('x', encoding='utf-8') as f: f.write(render(meta, body))
-                    break
-                except FileExistsError:
-                    meta['id'] = 'task-' + uuid.uuid4().hex
-            print(meta['id']); return 0
+        if args.command in ('add', 'block'):
+            create(args, args.directory)
+            return 0
         if args.id not in records:
             raise ValueError(f"task not found: {args.id}")
         path, meta, body, text = records[args.id]
         if args.command == 'show':
             sys.stdout.write(text); return 0
+        expected = digest(text.encode())
+        if args.expect is not None and args.expect != expected:
+            raise ValueError('snapshot changed; reread before writing')
         if args.command == 'delete':
-            path.unlink(); print(args.id); return 0
+            with locked(path, args.directory / '.locks', expected):
+                path.unlink()
+            print(args.id); return 0
         if args.command == 'status':
-            meta['status'] = nonempty(args.state)
+            meta['status'] = args.state
         else:
             if args.clear_workers and args.worker or args.clear_keywords and args.keyword:
                 raise ValueError('cannot combine clear and replacement options')
             for field in ('router', 'status', 'source', 'verified'):
                 value = getattr(args, field)
-                if value is not None: meta[field] = nonempty(value) if field == 'status' else value
+                if value is not None: meta[field] = value
             for field, value, clear in (('workers', args.worker, args.clear_workers), ('keywords', args.keyword, args.clear_keywords)):
                 if clear: meta[field] = []
                 elif value is not None: meta[field] = value
             content = args.body_file.read_text(encoding='utf-8') if args.body_file is not None else None
             body = edit_body(body, args.title, content)
-        atomic_write(path, render(meta, body)); print(args.id); return 0
+        with locked(path, args.directory / '.locks', expected) as current:
+            if meta['status'] not in ACTIVE_STATUSES:
+                raise ValueError('specify a valid status before updating a legacy task')
+            replace(path, current, render(meta, body).encode())
+        print(args.id); return 0
     except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr); return 2
 

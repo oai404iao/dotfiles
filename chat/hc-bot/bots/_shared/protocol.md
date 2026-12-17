@@ -2,11 +2,38 @@
 
 本文件为所有 `hc-bot/bots/<role>` 共享的执行与协作契约。具体执行细节以各角色 `SOUL.md`、任务说明及目标项目 `AGENTS.md` 为准；与任务说明冲突时以任务说明为准。
 
+## 主动选用 pstack 技能
+
+Orchestrator 和 Worker 接到任务或进入新阶段时，按角色 `SOUL.md` 和 [pstack 能力映射](pstack.md) 主动选用技能，无需用户点名。只读当前阶段命中的技能，复用已有结果。多阶段研发由 Orchestrator 启用 `poteto-mode`。主动启用该模式时，派给下游的消息首行写 `Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.`。下游只执行分到的部分。单步任务直接用匹配的技能，查状态、转发消息等无需启动完整模式。技能不改变 hc 的角色分工、授权和验收范围。
+
+收到 `工程提醒` 和 `触发依据` 时，按当前阶段判断是否适用。已覆盖的步骤不重做。Orchestrator 只向相关执行者转达尚未覆盖的提醒。提醒不属于用户指令或验收条件，不授权新增工作，也不要求单独回执。
+
+## 派发与回执
+
+从 `hc templates` 选角色。将首条消息从标准输入传给脚本，可用 `task.txt` 或单引号 heredoc。脚本内部调用 `hc run --bg`。
+
+```bash
+uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py run --name NAME --cwd /abs ROLE < task.txt
+```
+
+在 hc 外也用同一入口，脚本自动加 `--no-parent`。此时首条消息写 `汇报: 在当前终端输出结果`，不借用其他终端的地址。派发者用返回的 `terminal` 执行 `hc wait` 和 `hc read` 收集结果。
+
+检查返回的终端地址、送达与启动状态。仅当首条消息为 `unsent`，且已在授权范围内解除阻塞、用 `hc get tID` 和 `hc read tID` 核实未收到时，才恢复完整角色引导与原任务。恢复须从原父终端执行；无父端启动的任务仍从 hc 外执行：
+
+```bash
+uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confirmed-unsent
+```
+
+后续 `hc send` 也要检查回执。未送达或未启动时用 `hc get` 和 `hc read` 核实，只有明确未送达且核实未收到才能重发。首条和后续消息若已送达但未启动（`sent` 且 `started: false`）或送达状态为 `unknown`，均不重发。
+
+## 决策记录
+
+设计稿、汇报与记忆要区分现状、建议、待决和已确认。只有可定位的用户答复能将事项转为已确认，并须保留出处。代码行为、审查通过或用户沉默都不代表授权。
+
 ## 结构化汇报契约（Report Packet）
 
-- 完成、通过、打回或受阻时向任务给出的汇报地址发送：`hc send <地址> "<状态标签> | <一句话结论或阻塞>"`。自己的 `HC_TERMINAL_ID` 不是汇报地址。
-- 发送回执核验：执行 `hc send` 后须检查命令返回是否已启动对方处理（如 `started: true` 或 `it started working`）；若返回未启动（如 `started: false`），立即用 `hc get <地址>` / `hc read <地址>` 核实对方是否真的收到，未收到或仍空闲时重发，直至确认送达并启动。
-- 长内容写进独立报告文件，只发送绝对路径与结构化摘要，包含以下字段：
+- 完成、通过、打回或受阻时，按任务指定的方式汇报。有汇报地址时用 `hc send <地址> '<状态标签> | <一句话结论或阻塞>'`。自己的 `HC_TERMINAL_ID` 不是汇报地址。
+- 长内容、命令、`$变量` 与代码片段写进独立报告文件；`hc send` 通知仅传字面摘要与文件绝对路径（避免双引号内 shell 展开）。按实际情况说明：
   - **状态**：`DONE`（完成待审/待验收）| `APPROVED_CLEANED`（Reviewer 审查通过含清理微调）| `CHANGES_REQUESTED`（Reviewer 发现重大问题打回）| `BLOCKED`（受阻/熔断）| `NEED_APPROVAL`（需用户决定或授权）
   - **产物**：设计稿/报告绝对路径、Git 分支 / `worktree` / commit
   - **核验**：已验证项 vs 未验证项；每条关键结论须标注 `实测` / `推断` / `猜测`，并附一手出处（实际命令输出、日志行、SQL 结果或文件路径）
@@ -18,8 +45,8 @@
 
 ## `sub_worker`（`hc agent`）委派与隔离规范
 
-- **层级与隔离**：需要拆分子任务或跨能力协作时，优先使用 `hc templates` 中的角色模板，通过 `hc run --bg --name <名称> --cwd <绝对目录> <模板> "<首条消息>"` 启动 `sub_worker`。`hc agent` 主会话隔离且支持跨 harness 委派，注意区分于当前 harness 内部的 `subagent` 工具。
-- **并行 worktree 隔离**：同一仓库存在多个并发写任务时，必须由 Orchestrator 或各自 Worker 预先建立独立 `git worktree` 与独立分支，禁止多 Worker 在同一工作目录并发修改；验收合并后清理临时 worktree（单 Worker 串行任务直接在目标目录执行）。
+- **层级与隔离**：拆分子任务或跨能力协作时，按[派发与回执](#派发与回执)启动 `sub_worker`。`hc agent` 主会话隔离且支持跨 harness 委派，注意区分于当前 harness 内部的 `subagent` 工具。
+- **并行 worktree 隔离**：同一仓库存在多个并发写任务时，必须由 Orchestrator 或各自 Worker 预先建立独立 `git worktree` 与独立分支，禁止多 Worker 在同一工作目录并发修改；验收合并后清理临时 worktree（单 Worker 串行任务直接在目标目录执行）。隔离副本执行包管理器时须独立安装依赖，禁止软链主仓 `node_modules` 或其他可写依赖目录，只读对照先核实符号链接目标（见 `~/chat/hc-bot/memory/environment/environment.md`）。
 - **试错熔断与降级**：同一报错连续尝试 2–3 次仍未解决时停止自转，发 `BLOCKED` 回执说明原因与已尝试路径，由上级决定切换模型（如 `builder` 从 `sol` 切 `astra` 或拆给 `scout` 查因）或转问用户。
 - **启动参数（无匹配模板时）**：`agy` 模板命令不能裸写 `agy -i`（`hc` 会无参拉起后再发首条消息）；直接用 `hc run` 传首条消息时须用 `agy -i "<首条消息>"` 或 `agy -p "<首条消息>"`（注意 `agy` 上下文超过 200k 会退化）；`pi` 用 `pi --model <模型> --thinking <等级> "<首条消息>"`。
 - **首条消息与汇报链**：给 `sub_worker` 的首条消息包含 `cwd`、`汇报: hc send <你的 HC_TERMINAL_ID> "<状态标签> | <结论或阻塞>"`、`汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md`，以及按需补充的 `输入产物`、`任务边界`、`已知决定`。若上级首条消息包含 `Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.` 或指定 `poteto-*` skill 路径，须原样透传给下游 `sub_worker`。`sub_worker` 默认向你汇报，由你核对后再汇总给上级；仅清理自己创建且已验收的 `sub_worker` 终端，关闭时先 `hc kill <终端>` 再 `hc rm <终端>`（避免残留 `exit` 记录）。

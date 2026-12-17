@@ -127,9 +127,10 @@ def decode_agy_step_meta(
 
     for fn, wt, val in parse_pb_fields(metadata):
         if fn == 1 and wt == 2:
-            for sfn, swt, sval in parse_pb_fields(val):
-                if sfn == 1 and swt == 0 and isinstance(sval, int) and 1_500_000_000 < sval < 2_500_000_000:
-                    ts = dt.datetime.fromtimestamp(sval, tz=tz)
+            stamp = {k: v for k, wire, v in parse_pb_fields(val) if wire == 0}
+            seconds = stamp.get(1, 0)
+            if 1_500_000_000 < seconds < 2_500_000_000:
+                ts = dt.datetime.fromtimestamp(seconds, tz=tz) + dt.timedelta(microseconds=stamp.get(2, 0) // 1000)
         elif fn == 11 and wt == 0 and isinstance(val, int):
             model_id = val
         elif fn == 9 and wt == 2 and model_id is None:
@@ -192,7 +193,7 @@ def decode_agy_step_detail(
 ) -> tuple[dict[str, Any] | None, int | None]:
     """Decode one agy step row into a normalized event dict and optional model_id."""
     ts, model_id, meta_tc = decode_agy_step_meta(metadata, tz)
-    ts_str = common.fmt_dt(ts)
+    ts_str = ts.isoformat() if ts else "-"
     fields = parse_pb_fields(payload) if payload else []
 
     if step_type == 14:
@@ -354,9 +355,11 @@ def decode_agy_step_detail(
     return None, model_id
 
 
-def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> dict[str, Any] | None:
+def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False,
+                 window: tuple[dt.datetime, dt.datetime] | None = None) -> dict[str, Any] | None:
     cascade_id = db_path.stem
     cwd = ""
+    parent_session = ""
     model_ids: set[int] = set()
     total_steps = 0
     user_steps = 0
@@ -368,6 +371,8 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
     tool_counts: dict[str, int] = {}
     first_ts: dt.datetime | None = None
     last_ts: dt.datetime | None = None
+    assignment = {}
+    receipts: dict[str, list[str]] = {}
     events: list[dict[str, Any]] = []
 
     try:
@@ -389,6 +394,9 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
 
         blob_row = cur.execute("SELECT data FROM trajectory_metadata_blob WHERE id='main' LIMIT 1").fetchone()
         if blob_row and blob_row[0]:
+            for fn, wt, value in parse_pb_fields(blob_row[0]):
+                if fn == 5 and wt == 2 and re.fullmatch(rb"[a-f0-9-]{36}", value):
+                    parent_session = pb_str(value)
             uris = re.findall(rb"file://([^\x00-\x1f\x7f\"'<>]+)", blob_row[0])
             if uris:
                 cwd = uris[0].decode("utf-8", errors="replace")
@@ -396,15 +404,26 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
         for idx, step_type, status, metadata, payload, err_raw in cur.execute(
             "SELECT idx, step_type, status, metadata, step_payload, error_details FROM steps ORDER BY idx"
         ):
+            ts, mid, meta_tc = decode_agy_step_meta(metadata, tz)
+            if window and step_type == 14 and not ts:
+                print(f"采集不完整：{db_path.name}:{idx} 缺少时间", file=sys.stderr)
+            inside = not window or (ts and window[0] <= ts < window[1])
+            if step_type == 14 and (inside or (not assignment and window and ts and ts < window[0])):
+                user, _ = decode_agy_step_detail(idx, step_type, status, metadata, payload, err_raw, tz)
+                if not assignment:
+                    assignment = common.assignment(user["content"], ts)
+                if inside:
+                    common.record_receipt(receipts, user["content"])
+            if not inside:
+                continue
             total_steps += 1
             if status != 3:
                 incomplete_steps += 1
-            if err_raw and len(step_error_samples) < 3:
+            if collect_events and err_raw and len(step_error_samples) < 3:
                 err_msg = decode_agy_error(err_raw)
                 if err_msg and err_msg not in step_error_samples:
                     step_error_samples.append(err_msg)
 
-            ts, mid, meta_tc = decode_agy_step_meta(metadata, tz)
             if mid is not None:
                 model_ids.add(mid)
             if ts:
@@ -422,8 +441,8 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
             elif step_type == 132:
                 tool_steps += 1
                 tname = meta_tc["name"] if meta_tc else decode_agy_tool_name(payload)
-                if tname:
-                    tool_counts[tname] = tool_counts.get(tname, 0) + 1
+                tname = tname or "unknown"
+                tool_counts[tname] = tool_counts.get(tname, 0) + 1
 
             if collect_events:
                 ev, detail_mid = decode_agy_step_detail(idx, step_type, status, metadata, payload, err_raw, tz)
@@ -436,7 +455,7 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
     finally:
         conn.close()
 
-    if first_ts is None and last_ts is None:
+    if not window and first_ts is None and last_ts is None:
         mtime_dt = dt.datetime.fromtimestamp(st.st_mtime, tz=tz)
         first_ts = mtime_dt
         last_ts = mtime_dt
@@ -444,9 +463,13 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
     dur = (last_ts - first_ts).total_seconds() if first_ts and last_ts else None
     model_str = ",".join(f"model#{m}" for m in sorted(model_ids)) if model_ids else "-"
     result: dict[str, Any] = {
+        "assignment": assignment,
+        "receipts": receipts,
         "source": "agy",
         "id": cascade_id,
         "cascade_id": cascade_id,
+        "is_subagent": bool(parent_session),
+        "parent_session": parent_session,
         "db_file": str(db_path),
         "cwd": cwd,
         "model": model_str,
@@ -461,11 +484,11 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
         "tool_steps": tool_steps,
         "error_steps": error_steps,
         "incomplete_steps": incomplete_steps,
-        "step_error_samples": step_error_samples,
         "tool_calls": tool_counts,
         "total_tool_calls": sum(tool_counts.values()),
     }
     if collect_events:
+        result["step_error_samples"] = step_error_samples
         result["events"] = events
     return result
 
@@ -473,16 +496,11 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False) -> 
 def collect_agy_sessions(since: dt.datetime, until: dt.datetime, tz: dt.tzinfo) -> list[dict[str, Any]]:
     if not AGY_CONV_DIR.is_dir():
         return []
-    since_epoch = since.timestamp() - 60
     results: list[dict[str, Any]] = []
     for db_path in sorted(AGY_CONV_DIR.glob("*.db")):
-        try:
-            if db_path.stat().st_mtime < since_epoch:
-                continue
-        except OSError:
-            continue
-        parsed = parse_agy_db(db_path, tz, collect_events=False)
+        parsed = parse_agy_db(db_path, tz, window=(since, until))
         if not parsed:
+            print(f"采集不完整：无法读取 {db_path.name}", file=sys.stderr)
             continue
         if not common.overlaps(parsed.pop("_first_dt"), parsed.pop("_last_dt"), since, until):
             continue
@@ -501,7 +519,7 @@ def find_agy_candidates(query: str) -> list[tuple[str, Path]]:
     ]
 
 
-def resolve_and_load_agy_session(query: str, tz: dt.tzinfo) -> dict[str, Any]:
+def resolve_and_load_agy_session(query: str, tz: dt.tzinfo, window=None) -> dict[str, Any]:
     candidates = find_agy_candidates(query)
     exact = [c for c in candidates if c[0] == query]
     if len(exact) == 1:
@@ -511,7 +529,7 @@ def resolve_and_load_agy_session(query: str, tz: dt.tzinfo) -> dict[str, Any]:
     if len(candidates) > 1:
         preview = ", ".join(cid[:16] for cid, _ in candidates[:8])
         raise ValueError(f"ID 前缀 '{query}' 匹配到 {len(candidates)} 个 agy 会话，请提供更长前缀：{preview}")
-    session = parse_agy_db(candidates[0][1], tz, collect_events=True)
+    session = parse_agy_db(candidates[0][1], tz, collect_events=True, window=window)
     if session is None:
         raise ValueError(f"无法读取 agy 数据库：{candidates[0][1]}")
     session.pop("_first_dt", None)
@@ -576,8 +594,9 @@ def main(argv: list[str] | None = None) -> int:
         if not query:
             print("错误：show 模式需要传入会话 ID（如 show <id> 或 --id <id>）", file=sys.stderr)
             return 2
+        window = common.show_window(parser, args, tz)
         try:
-            session = resolve_and_load_agy_session(query, tz)
+            session = resolve_and_load_agy_session(query, tz, window)
         except ValueError as exc:
             print(f"错误：{exc}", file=sys.stderr)
             return 1
@@ -590,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     payload = {
-        "window": {"since": common.fmt_dt(since), "until": common.fmt_dt(until)},
+        "window": {"since": since.isoformat(sep=" "), "until": until.isoformat(sep=" ")},
         "agy_sessions": collect_agy_sessions(since, until, tz),
     }
     text = (

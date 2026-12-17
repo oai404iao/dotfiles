@@ -15,7 +15,11 @@ def _make_valid_workspace(tmp: Path) -> Path:
     (tmp / "AGENTS.md").write_text("# Root\nSee [protocol](bots/_shared/protocol.md).\n", encoding="utf-8")
     (tmp / "memory.md").write_text("# Memory\n", encoding="utf-8")
     (tmp / "bots" / "_shared").mkdir(parents=True)
-    (tmp / "bots" / "_shared" / "protocol.md").write_text("# Protocol\n", encoding="utf-8")
+    (tmp / "bots" / "_shared" / "protocol.md").write_text(
+        "# Protocol\nRead `~/.agents/skills/poteto-mode/worker.md` before delegation.\n"
+        "汇报时区分实测、推断和猜测。\n",
+        encoding="utf-8",
+    )
 
     role_dir = tmp / "bots" / "builder"
     role_dir.mkdir(parents=True)
@@ -24,7 +28,7 @@ def _make_valid_workspace(tmp: Path) -> Path:
         "# builder SOUL\n\n"
         "## Identity & Scope\n- Role\n\n"
         "## Boundaries (Do NOT)\n- No\n\n"
-        "## Operating SOP\n1. Do\n\n"
+        "## Operating SOP\n1. Follow `~/.agents/skills/tdd/SKILL.md` for bug fixes.\n\n"
         "## Verification & Reporting\n- Follow `~/chat/hc-bot/bots/_shared/protocol.md`.\n",
         encoding="utf-8",
     )

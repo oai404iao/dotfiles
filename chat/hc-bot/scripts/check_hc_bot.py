@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from memory_status import ACTIVE_STATUSES
 
 REQUIRED_SOUL_SECTIONS = (
     "## Identity & Scope",
@@ -27,7 +28,6 @@ MEMORY_DIR_TYPE_MAP: dict[str, set[str]] = {
     "environment": {"environment", "network", "tooling"},
 }
 TOPIC_KEYS = {"type", "keywords", "verified", "source"}
-ACTIVE_STATUSES = {"pending", "working", "blocked", "done", "cancelled", "unknown"}
 BOT_MEMORY_MAX_LINES = 80
 ROLE_SKILL_BINDINGS: dict[str, tuple[str, ...]] = {
     "architect": ("skills/architect/SKILL.md", "playbooks/prototype.md"),
@@ -45,9 +45,29 @@ LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+class UniqueLoader(yaml.SafeLoader):
+    pass
+
+
+def mapping(loader, node):
+    result = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node)
+        if key in result:
+            raise ValueError(f"duplicate YAML key: {key}")
+        result[key] = loader.construct_object(value_node)
+    return result
+
+
+UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+
+
 def parse_frontmatter(path: Path) -> tuple[dict[str, Any] | None, str, str | None]:
     """Return (frontmatter_dict, body, error_message)."""
-    text = path.read_text(encoding="utf-8")
+    return parse_text(path, path.read_text(encoding="utf-8"), yaml.SafeLoader)
+
+
+def parse_text(path: Path, text: str, loader: type[yaml.SafeLoader]) -> tuple[dict[str, Any] | None, str, str | None]:
     if not text.startswith("---\n"):
         return None, text, f"{path}: missing YAML frontmatter"
     end = text.find("\n---\n", 4)
@@ -56,8 +76,8 @@ def parse_frontmatter(path: Path) -> tuple[dict[str, Any] | None, str, str | Non
     raw_yaml = text[4:end]
     body = text[end + 5 :]
     try:
-        data = yaml.safe_load(raw_yaml)
-    except yaml.YAMLError as exc:
+        data = yaml.load(raw_yaml, Loader=loader)
+    except (yaml.YAMLError, TypeError, ValueError) as exc:
         return None, body, f"{path}: invalid YAML frontmatter: {exc}"
     if not isinstance(data, dict):
         return None, body, f"{path}: frontmatter must be a mapping"
@@ -143,33 +163,39 @@ def check_memory_topics(root: Path) -> list[str]:
     for md_file in sorted(memory_root.rglob("*.md")):
         if "active-tasks" in md_file.relative_to(memory_root).parts:
             continue
-        rel = md_file.relative_to(root)
-        fm, _, err = parse_frontmatter(md_file)
-        if err:
-            errors.append(f"{rel}: {err.split(': ', 1)[1]}")
-            continue
-        assert fm is not None
-        keys = set(fm.keys())
-        if keys != TOPIC_KEYS:
-            errors.append(
-                f"{rel}: frontmatter keys must be exactly {sorted(TOPIC_KEYS)}, got {sorted(keys)}"
-            )
-        expected_types = _expected_topic_types(memory_root, md_file)
-        if expected_types and fm.get("type") not in expected_types:
-            errors.append(f"{rel}: type must be one of {sorted(expected_types)}, got {fm.get('type')!r}")
-        keywords = fm.get("keywords")
-        if not isinstance(keywords, list) or not keywords or not all(isinstance(k, str) and k.strip() for k in keywords):
-            errors.append(f"{rel}: 'keywords' must be a non-empty list of strings")
-        if not _valid_verified(fm.get("verified")):
-            errors.append(f"{rel}: 'verified' must be null or YYYY-MM-DD, got {fm.get('verified')!r}")
-        source = fm.get("source")
-        if not isinstance(source, str) or not source.strip():
-            errors.append(f"{rel}: 'source' must be a non-empty string")
-        raw_text = md_file.read_text(encoding="utf-8")
-        if "~/.local/state/agents/tmp" in raw_text or "/.local/state/agents/tmp" in raw_text:
-            # disk.md explicitly documents historical cleanup of ~/.local/state/agents/tmp
-            if rel.as_posix() != "memory/maintenance/disk.md":
-                errors.append(f"{rel}: contains unmigrated '.local/state/agents/tmp' path")
+        errors.extend(check_topic(root, md_file, md_file.read_text(encoding="utf-8")))
+    return errors
+
+
+def check_topic(root: Path, md_file: Path, raw_text: str) -> list[str]:
+    errors = []
+    memory_root = root / "memory"
+    rel = md_file.relative_to(root)
+    fm, _, err = parse_text(md_file, raw_text, UniqueLoader)
+    if err:
+        errors.append(f"{rel}: {err.split(': ', 1)[1]}")
+        return errors
+    assert fm is not None
+    keys = set(fm.keys())
+    if keys != TOPIC_KEYS:
+        errors.append(
+            f"{rel}: frontmatter keys must be exactly {sorted(TOPIC_KEYS)}, got {sorted(keys, key=str)}"
+        )
+    expected_types = _expected_topic_types(memory_root, md_file)
+    if expected_types and (not isinstance(fm.get("type"), str) or fm["type"] not in expected_types):
+        errors.append(f"{rel}: type must be one of {sorted(expected_types)}, got {fm.get('type')!r}")
+    keywords = fm.get("keywords")
+    if not isinstance(keywords, list) or not keywords or not all(isinstance(k, str) and k.strip() for k in keywords):
+        errors.append(f"{rel}: 'keywords' must be a non-empty list of strings")
+    if not _valid_verified(fm.get("verified")):
+        errors.append(f"{rel}: 'verified' must be null or YYYY-MM-DD, got {fm.get('verified')!r}")
+    source = fm.get("source")
+    if not isinstance(source, str) or not source.strip():
+        errors.append(f"{rel}: 'source' must be a non-empty string")
+    if "~/.local/state/agents/tmp" in raw_text or "/.local/state/agents/tmp" in raw_text:
+        # disk.md explicitly documents historical cleanup of ~/.local/state/agents/tmp
+        if rel.as_posix() != "memory/maintenance/disk.md":
+            errors.append(f"{rel}: contains unmigrated '.local/state/agents/tmp' path")
     return errors
 
 

@@ -15,7 +15,7 @@
 1. **Single Authoritative Source**: State each constraint once at its source; remove or flag stale docs when consolidating.
 2. **Tidy-up Isolation**: During memory Tidy-up (`sleep`/`retro`), read reports, `active-tasks`, `memory_note` proposals, and existing Markdown memory only—never run business code, SSH, or external side-effecting commands. Rely on `git diff` for auditability and rollback.
 3. **Role Memory Distillation**: Distill verified `memory_note` items into `bots/<role>/MEMORY.md` (enforced by `scripts/check_hc_bot.py`). When a lesson recurs `>= 2` times, propose a `SOUL.md` diff for user approval instead of editing `SOUL.md` unilaterally.
-4. **Consistency Audit**: Keep `hc-bot/AGENTS.md`, `bots/_shared/protocol.md`, `bots/*/SOUL.md`, `memory.md`, `memory/`, and `.agents/skills/` aligned and passing `scripts/check_hc_bot.py`.
+4. **Consistency Audit**: Keep `hc-bot/AGENTS.md`, `bots/_shared/protocol.md`, `bots/*/SOUL.md`, `memory.md`, `memory/`, and `.agents/skills/` aligned and passing `scripts/check_hc_bot.py`. Focus `curator` (`gemini-4-hydrogen-medium`) on prose finalization, trade-off curation, and knowledge pruning; delegate mechanical statistics, batch formatting, and routine edits to scripts or `pi`.
 
 ## Verification & Reporting
 - Follow `~/chat/hc-bot/bots/_shared/protocol.md`.

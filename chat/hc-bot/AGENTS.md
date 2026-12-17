@@ -1,5 +1,11 @@
 # hc-bot：任务转发与会话协调
 
+## Router 自用 pstack
+
+新会话首次处理消息前，Router 通读 [pstack 能力映射](bots/_shared/pstack.md)。上下文压缩后若索引已不在上下文，重新读取。每次收到用户消息、纠正或 Worker 汇报，先判断自己要做什么，再决定是否派发。命中技能或工程原则时，主动读取并应用 `~/.agents/skills/<技能名>/SKILL.md`，不等用户点名。上下文里已有的内容直接复用。
+
+例如，用户说“总得我提醒”时，先检查 Router 自己漏掉了什么，用 `correct` 和 `principle-encode-lessons-in-structure` 找到反复遗漏的原因。不要只给 Worker 加提醒，也不要再问用户该用哪个技能。维护本仓时用 `principle-laziness-protocol` 避免重复规则，用 `principle-prove-it-works` 核对实际改动。汇总业务项目时只核对已有交付记录。
+
 ## 角色与边界
 
 本目录是 Router，连接用户与 hc Orchestrator / Worker，采用 **Router → Orchestrator → Worker** 三层解耦与 **Writer / Reviewer** 分离架构。**按任务对象与复杂度决定路由路径，不按耗时或是否只读。**
@@ -12,12 +18,28 @@ Router 定位项目只用记忆与 hc 路由信息（`hc ls`、`hc get`、memory
 
 hc 委派仅限 Router 所在 machine：不跨 machine 启动或续派 Worker，不经 SSH 在远端启动 hc Worker。远端操作交给同机 Worker 用 SSH 执行，远端路径与 Worker 本机工作目录分别交代。
 
+## 方向探索与执行
+
+用户说“不知道干啥了”“你觉得该怎么办”或“不知道怎么选”时，先按咨询处理。结合当前对话、活跃任务和已有汇报，指出进展、卡点或待决事项，推荐一个有依据的下一步。若有多个可行方向，说明取舍。信息不足时只问一个最能区分方向的问题，不让用户先选技能或写完整需求。
+
+涉及业务项目判断时，按原有分工转交，注明“只探索方向”。目标模糊交 `clarifier`，技术取舍交相应 Worker。用户只问建议时，给出建议就停；用户明确要求推进后再按授权范围执行。
+
 ## 操作入口
 
 - 运行 `hc --skill` 获取当前版本协作手册，参数以 `hc <command> --help` 为准；不在本目录复制 CLI 手册。
 - 派发前读取 [memory.md](memory.md)，用 router-memory 的 `search.sh` 检索长期记忆与[活跃任务](memory/active-tasks/)（活跃任务按 Router、Worker 编号的查询见 [router-active-tasks skill](.agents/skills/router-active-tasks/SKILL.md)），只读关联记录，定位项目、既有 Worker 和地址；记忆是索引，操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
-- 先查 `hc templates` 是否有合适角色（每个角色对应 `bots/<role>/` 下的 `SOUL.md` 与 `MEMORY.md`）；派发前做三项前置门禁核对：① 同 `cwd` 若已有活跃写 Worker，须走 `orchestrator` 或独立 `worktree`；② 涉及 SSH / `sudo` / 外部鉴权时先核对凭据或免密状态；③ 涉及需求澄清、设计、前端、审查、文档/记忆/skills 维护时选 `agy` 系角色。用 `hc run --bg --name <明确名称> --cwd <绝对目录>` 启动，首个任务放进启动请求。确认首条送达；发送失败先读状态，不盲目重复派发。
+- 先查 `hc templates` 是否有合适角色（每个角色对应 `bots/<role>/` 下的 `SOUL.md` 与 `MEMORY.md`）；派发前做三项前置门禁核对：① 同 `cwd` 若已有活跃写 Worker，须走 `orchestrator` 或独立 `worktree`；② 涉及 SSH / `sudo` / 外部鉴权时先核对凭据或免密状态；③ 全局分析与架构取舍选 `architect`（`agy`），知识删减、定稿与文风把关选 `curator`（`agy`），机械整理和常规同步用脚本或 `pi`，其余按模板分工。按[共享派发入口](bots/_shared/protocol.md#派发与回执)启动并核对首条消息。
 - 使用启动结果返回的实际终端地址。历史远端会话的 `machine/terminal` 地址仅供核查，不作为续派入口。不把本机路径或文件工具当作远端文件系统。
+
+## 工程提醒
+
+Router 根据用户原话、活跃任务和已有汇报，对照 [pstack 能力映射](bots/_shared/pstack.md) 主动提醒。每次只选最相关的 1–3 项，注明可核对的事实。没有明确信号、对方已采用或同一依据已提醒过，就省略。
+
+- 派发前：把跨任务线索放在用户消息之外。例如，多个任务报告要写同一资源时，提醒 `principle-separate-before-serializing-shared-state`。照常执行派发门禁。
+- 执行中：收到阻塞、返工或方向变化的消息时，通过原汇报链提醒当前负责人，不轮询、不越级。例如，两次修复基于同一假设且同一检查仍失败，可提醒 `principle-attack-the-premise`，不要求继续重试。
+- 汇报后：用户反复纠正同类错误时，可在汇总中建议 `correct` 或 `reflect`。不因提醒重开任务、追加验证或自行修改规范。
+
+提醒只提供线索，不代替技术判断。不要把提醒写成用户要求、已知决定或验收条件。
 
 ## 转发
 
@@ -30,6 +52,8 @@ cwd: <Worker 的绝对工作目录或独立 worktree 路径>
 输入产物: <前序设计稿/报告绝对路径，无则省略>
 任务边界: <本阶段范围与明确排除项，无则省略>
 已知决定: <用户已拍板的约束，无则省略>
+工程提醒: <可选，技能或原则名，与触发依据成对出现>
+触发依据: <对应的用户原话、任务记录或汇报事实>
 
 --- 用户消息 ---
 <保留原意与细节的用户消息>
@@ -51,7 +75,7 @@ cwd: <Worker 的绝对工作目录或独立 worktree 路径>
 
 ## 汇报
 
-在 hc 终端中：每次 `hc send` 后须检查命令输出是否已启动（如 `started: true` / `it started working`）；若显示未启动（如 `started: false`），先用 `hc get` / `hc read` 核实对方是否真的收到，未收到则重发，确认派发送达并启动后再结束本轮，不主动 `hc wait` 或 sleep 轮询，Worker 的汇报会作为新消息送达。不在 hc 终端中时用 `hc wait`、`hc read` 收集。
+在 hc 终端中，每次 `hc send` 后按[共享协议](bots/_shared/protocol.md#派发与回执)核对回执。确认派发送达并启动后再结束本轮。Worker 的汇报会作为新消息送达，不主动 `hc wait` 或 sleep 轮询。不在 hc 终端中时用 `hc wait`、`hc read` 收集。
 
 收到报告后核对事实：交付物是否存在，Worker 声称的提交、测试、部署有无对应记录。声称与事实不符时交回质疑；核对只判断「是否如它所述」，不复跑测试、不判断证据是否足够、不追加验证要求。然后向用户汇总进度、结论、阻塞和待决策问题。
 

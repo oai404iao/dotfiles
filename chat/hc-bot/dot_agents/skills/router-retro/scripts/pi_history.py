@@ -48,20 +48,11 @@ def extract_pi_text(content: Any) -> str:
     return ""
 
 
-def extract_user_excerpt(content: Any, max_len: int = 160) -> str:
-    text = extract_pi_text(content)
-    if not text:
-        return ""
-    marker = "--- 用户消息 ---"
-    if marker in text:
-        text = text.split(marker, 1)[1]
-    return common.truncate_text(text, max_len, collapse=True)
-
-
-def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> dict[str, Any] | None:
+def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
+                 window: tuple[dt.datetime, dt.datetime] | None = None) -> dict[str, Any] | None:
     session_id = path.stem
     cwd = ""
-    model = ""
+    models: list[str] = []
     thinking = ""
     first_ts: dt.datetime | None = None
     last_ts: dt.datetime | None = None
@@ -69,44 +60,45 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
     assistant_turns = 0
     bash_calls = 0
     test_cmds = 0
+    tool_results = 0
     error_tool_results = 0
     error_stops = 0
-    user_excerpts: list[str] = []
     tool_counts: dict[str, int] = {}
+    assignment = {}
+    receipts: dict[str, list[str]] = {}
     events: list[dict[str, Any]] = []
     seq = 0
 
     try:
         with path.open("r", encoding="utf-8", errors="replace") as f:
-            for raw in f:
+            for line, raw in enumerate(f, 1):
                 raw = raw.strip()
                 if not raw:
                     continue
                 try:
                     obj = json.loads(raw)
                 except json.JSONDecodeError:
+                    if window:
+                        print(f"采集不完整：{path.name}:{line} JSON 损坏", file=sys.stderr)
                     continue
 
                 ev_ts = common.parse_iso_ts(obj.get("timestamp"), tz)
-                if ev_ts:
-                    if first_ts is None or ev_ts < first_ts:
-                        first_ts = ev_ts
-                    if last_ts is None or ev_ts > last_ts:
-                        last_ts = ev_ts
-
                 ev_type = obj.get("type")
                 if ev_type == "session":
                     session_id = obj.get("id") or session_id
                     cwd = obj.get("cwd") or cwd
-                elif ev_type == "model_change":
-                    prov = obj.get("provider") or ""
-                    mid = obj.get("modelId") or ""
-                    model = f"{prov}/{mid}".strip("/")
-                elif ev_type == "thinking_level_change":
+                elif ev_type == "thinking_level_change" and not window:
                     thinking = obj.get("thinkingLevel") or thinking
                 elif ev_type == "message":
                     msg = obj.get("message") or {}
-                    mts = common.parse_iso_ts(msg.get("timestamp"), tz) or ev_ts
+                    mts = ev_ts or common.parse_iso_ts(msg.get("timestamp"), tz)
+                    if not assignment and msg.get("role") == "user" and (not window or mts and mts < window[1]):
+                        assignment = common.assignment(extract_pi_text(msg.get("content")), mts)
+                    seq += 1
+                    if window and not mts and msg.get("role") == "user":
+                        print(f"采集不完整：{path.name}:{line} 缺少时间", file=sys.stderr)
+                    if window and not (mts and window[0] <= mts < window[1]):
+                        continue
                     if mts:
                         if first_ts is None or mts < first_ts:
                             first_ts = mts
@@ -114,21 +106,18 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
                             last_ts = mts
                     role = msg.get("role") or "unknown"
                     content = msg.get("content")
-                    text_body = extract_pi_text(content)
+                    text_body = extract_pi_text(content) if collect_events or role == "user" else ""
 
                     if role == "user":
                         user_turns += 1
-                        if len(user_excerpts) < 5:
-                            excerpt = extract_user_excerpt(content)
-                            if excerpt:
-                                user_excerpts.append(excerpt)
+                        common.record_receipt(receipts, text_body)
                         if collect_events:
-                            seq += 1
                             events.append(
                                 {
                                     "seq": seq,
-                                    "ts": common.fmt_dt(mts),
+                                    "ts": mts.isoformat() if mts else "-",
                                     "role": "user",
+                                    "line": line,
                                     "tool_name": None,
                                     "tool_args": None,
                                     "tool_calls": [],
@@ -137,15 +126,15 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
                                 }
                             )
                     elif role == "toolResult":
+                        tool_results += 1
                         is_err = bool(msg.get("isError"))
                         if is_err:
                             error_tool_results += 1
                         if collect_events:
-                            seq += 1
                             events.append(
                                 {
                                     "seq": seq,
-                                    "ts": common.fmt_dt(mts),
+                                    "ts": mts.isoformat() if mts else "-",
                                     "role": "toolResult",
                                     "tool_name": msg.get("toolName") or "unknown",
                                     "tool_args": None,
@@ -159,9 +148,11 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
                         is_err = msg.get("stopReason") == "error"
                         if is_err:
                             error_stops += 1
-                        if not model and msg.get("model"):
+                        if msg.get("model"):
                             prov = msg.get("provider") or ""
                             model = f"{prov}/{msg['model']}".strip("/")
+                            if model not in models:
+                                models.append(model)
                         msg_tool_calls: list[dict[str, Any]] = []
                         if isinstance(content, list):
                             for item in content:
@@ -177,7 +168,6 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
                                     if collect_events:
                                         msg_tool_calls.append({"name": tname, "args": args})
                         if collect_events:
-                            seq += 1
                             err_msg = msg.get("errorMessage") or ""
                             full_body = text_body
                             if is_err and err_msg and err_msg not in full_body:
@@ -185,7 +175,7 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
                             events.append(
                                 {
                                     "seq": seq,
-                                    "ts": common.fmt_dt(mts),
+                                    "ts": mts.isoformat() if mts else "-",
                                     "role": "assistant",
                                     "tool_name": None,
                                     "tool_args": None,
@@ -195,11 +185,10 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
                                 }
                             )
                     elif collect_events:
-                        seq += 1
                         events.append(
                             {
                                 "seq": seq,
-                                "ts": common.fmt_dt(mts),
+                                "ts": mts.isoformat() if mts else "-",
                                 "role": role,
                                 "tool_name": None,
                                 "tool_args": None,
@@ -213,12 +202,14 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
 
     dur = (last_ts - first_ts).total_seconds() if first_ts and last_ts else None
     result: dict[str, Any] = {
+        "assignment": assignment,
+        "receipts": receipts,
         "source": "pi",
         "id": session_id,
         "file": str(path),
         "is_subagent": ".subagents/" in str(path),
         "cwd": cwd,
-        "model": model,
+        "model": ",".join(models),
         "thinking": thinking,
         "first_ts": common.fmt_dt(first_ts),
         "last_ts": common.fmt_dt(last_ts),
@@ -229,9 +220,9 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False) -> di
         "assistant_turns": assistant_turns,
         "bash_calls": bash_calls,
         "test_cmds": test_cmds,
+        "tool_results": tool_results,
         "error_tool_results": error_tool_results,
         "error_stops": error_stops,
-        "user_excerpts": user_excerpts,
         "tool_calls": tool_counts,
         "total_tool_calls": sum(tool_counts.values()),
     }
@@ -246,16 +237,11 @@ def collect_pi_sessions(
     tz: dt.tzinfo,
     include_subagents: bool,
 ) -> list[dict[str, Any]]:
-    since_epoch = since.timestamp() - 60
     results: list[dict[str, Any]] = []
     for path in iter_pi_files(include_subagents):
-        try:
-            if path.stat().st_mtime < since_epoch:
-                continue
-        except OSError:
-            continue
-        parsed = parse_pi_file(path, tz, collect_events=False)
+        parsed = parse_pi_file(path, tz, window=(since, until))
         if not parsed:
+            print(f"采集不完整：无法读取 {path.name}", file=sys.stderr)
             continue
         if not common.overlaps(parsed.pop("_first_dt"), parsed.pop("_last_dt"), since, until):
             continue
@@ -284,7 +270,7 @@ def find_pi_candidates(query: str, include_subagents: bool) -> list[tuple[str, P
     return candidates
 
 
-def resolve_and_load_pi_session(query: str, tz: dt.tzinfo, include_subagents: bool) -> dict[str, Any]:
+def resolve_and_load_pi_session(query: str, tz: dt.tzinfo, include_subagents: bool, window=None) -> dict[str, Any]:
     candidates = find_pi_candidates(query, include_subagents)
     exact = [c for c in candidates if c[0] == query or c[1].stem == query]
     if len(exact) == 1:
@@ -294,7 +280,7 @@ def resolve_and_load_pi_session(query: str, tz: dt.tzinfo, include_subagents: bo
     if len(candidates) > 1:
         preview = ", ".join(sid[:16] for sid, _ in candidates[:8])
         raise ValueError(f"ID 前缀 '{query}' 匹配到 {len(candidates)} 个 Pi 会话，请提供更长前缀：{preview}")
-    session = parse_pi_file(candidates[0][1], tz, collect_events=True)
+    session = parse_pi_file(candidates[0][1], tz, collect_events=True, window=window)
     if session is None:
         raise ValueError(f"无法读取 Pi 会话文件：{candidates[0][1]}")
     session.pop("_first_dt", None)
@@ -362,8 +348,9 @@ def main(argv: list[str] | None = None) -> int:
         if not query:
             print("错误：show 模式需要传入会话 ID（如 show <id> 或 --id <id>）", file=sys.stderr)
             return 2
+        window = common.show_window(parser, args, tz)
         try:
-            session = resolve_and_load_pi_session(query, tz, args.include_subagents)
+            session = resolve_and_load_pi_session(query, tz, args.include_subagents, window)
         except ValueError as exc:
             print(f"错误：{exc}", file=sys.stderr)
             return 1
@@ -376,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     payload = {
-        "window": {"since": common.fmt_dt(since), "until": common.fmt_dt(until)},
+        "window": {"since": since.isoformat(sep=" "), "until": until.isoformat(sep=" ")},
         "pi_sessions": collect_pi_sessions(since, until, tz, args.include_subagents),
     }
     text = (

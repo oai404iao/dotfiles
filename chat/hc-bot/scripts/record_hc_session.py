@@ -51,16 +51,12 @@ def main() -> int:
         return 0
 
     term = _query_hc_terminal(terminal_id)
-    workspace_paths = payload.get("workspacePaths") or []
-    cwd = str(term.get("cwd") or (workspace_paths[0] if workspace_paths else "") or os.getcwd())
     record = {
         "ts": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds"),
         "terminal": terminal_id,
         "role": term.get("template") or "",
-        "name": term.get("name") or "",
         "parent": term.get("parent") or "",
         "harness": "agy",
-        "cwd": cwd,
         "session_id": session_id,
         "model": str(payload.get("modelName") or ""),
     }
