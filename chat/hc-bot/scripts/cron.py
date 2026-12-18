@@ -117,9 +117,14 @@ def dispatch(data, task, now, log):
         raise RuntimeError(f'{address}: changed before send')
     token = secrets.token_hex(12)
     until = now.isoformat()
+    weekly = ('增量落盘核实后按 Skill 用 scripts/deep_sleep.py 清点整库、按问题独读、先盲答再审、跨批对照并 check。'
+              '周检缺报、未核实或失败都不回执。' if task == 'deep-sleep' else '')
     prompt = (f'你是 hc-bot 专用定时 Router。按 .agents/skills/router-memory-sleep/SKILL.md '
               f'无人值守边界执行 {task}，采集参数 --since {since} --until {until}。'
-              '人工输入和各角色 lesson_refs 分开核对，先提取再查重。禁止删除、改规则或授权。仅全部成功后，最后一步在仓库根目录运行 '
+              '按 Skill 用 scripts/sleep_fanout.py 分类别独立通读同批脱敏原文，查重后用 --review 按类复核。'
+              '不得用单人摘要、补提或混提替代。核齐每类每块和转交回执后按页受控写入。'
+              f'{weekly}'
+              '禁止删除、改规则或授权。仅全部成功后，最后一步在仓库根目录运行 '
               f'uv run --no-project python scripts/cron.py {task} --success {token}。'
               '失败、部分完成、待决阻塞均不执行回执。')
     # hc 0.1.23 has no --if done. Recheck above and never retry a send.

@@ -43,7 +43,7 @@ def _make_valid_workspace(tmp: Path) -> Path:
     svc_dir = tmp / "memory" / "infrastructure"
     svc_dir.mkdir(parents=True)
     (svc_dir / "svc.md").write_text(
-        "---\ntype: infrastructure\nkeywords:\n- svc\nverified: 2026-12-01\nsource: hc\n---\n# Svc\n",
+        "---\ntype: infrastructure\nkeywords:\n- svc\n---\n# Svc\n",
         encoding="utf-8",
     )
 
@@ -103,7 +103,6 @@ def test_rejects_memory_topic_violations(tmp_path: Path) -> None:
     assert any("frontmatter keys must be exactly" in e for e in errors)
     assert any("type must be one of" in e for e in errors)
     assert any("non-empty list" in e for e in errors)
-    assert any("YYYY-MM-DD" in e for e in errors)
     assert any("unmigrated" in e for e in errors)
 
 

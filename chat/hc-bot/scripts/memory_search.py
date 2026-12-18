@@ -13,7 +13,7 @@ from memory_status import CLOSED_STATUSES, LEGACY_TASKS, TASKS, task_directory
 ROOT = Path(__file__).resolve().parents[1]
 FRONT = re.compile(r'\A---\n(.*?)^---[ \t]*(?:\n|$)', re.M | re.S)
 HEADING = re.compile(r'^#{1,6}\s+(.+)')
-REASONS = ('标题', '正文', '文件名', '精确别名', '任务字段', '出处', '子串')
+REASONS = ('标题', '正文', '文件名', '精确别名', '任务字段', '子串')
 
 
 def files(args):
@@ -79,10 +79,11 @@ def hits(path, patterns, args):
         names.add(path.parent.name.casefold())
     aliases = meta.get('keywords')
     aliases = {str(k).casefold() for k in aliases} if isinstance(aliases, list) else set()
-    header = text[:len(text) - len(body)]
-    parts = list(sections(body.splitlines(), header.count('\n') + 1))
+    if args.journal:
+        body = '\n'.join(line for line in body.splitlines() if not line.startswith('出处：'))
+    parts = list(sections(body.splitlines(), 1))
     title = next((name for _, name, _ in parts if name), '')
-    info = f"页级核实 {meta['verified']}" if meta.get('verified') else '待核实'
+    info = ''
     if args.journal:
         info = '历史，非现状或授权'
     elif task:
@@ -95,18 +96,17 @@ def hits(path, patterns, args):
                 if pattern.search(section):
                     page_title = start
                 continue
-            matches = [(0 if HEADING.match(line) and i == 0 else 1, start + i)
-                       for i, line in enumerate(lines) if pattern.search(line)]
-            if not matches:
-                matches = [(6, start + i) for i, line in enumerate(lines) if word in line.casefold()]
-            if not matches:
+            if pattern.search(section):
+                rank = 0
+            elif any(pattern.search(line) for line in lines):
+                rank = 1
+            elif any(word in line.casefold() for line in lines):
+                rank = 5
+            else:
                 continue
-            rank, number = min(matches)
-            found |= rank < 6
+            found |= rank < 5
             detail = '\n'.join(lines).strip() if args.show and not task else ''
-            if detail and meta.get('source'):
-                detail += f"\n页级出处：{meta['source']}"
-            yield word, (task, rank, rel, start, number, section, info, detail)
+            yield word, (task, rank, rel, start, section, info, detail)
         if found:
             continue
         if page_title:
@@ -117,17 +117,14 @@ def hits(path, patterns, args):
             rank = 2
         elif word in aliases:
             rank = 3
-        elif task and pattern.search(header):
+        elif task and any(pattern.search(str(meta.get(key, ''))) for key in
+                          ('id', 'router', 'workers', 'status', 'keywords')):
             rank = 4
-        elif args.all and not task and word in str(meta.get('source', '')).casefold():
-            number = next((i for i, line in enumerate(header.splitlines(), 1) if line.startswith('source:')), 1)
-            yield word, (task, 5, rel, 0, number, title, info + '；仅定位', '')
-            continue
         elif any(word in name for name in names | aliases):
-            rank = 6
+            rank = 5
         else:
             continue
-        yield word, (task, rank, rel, 0, page_title or 1, title, info + '；仅定位', '')
+        yield word, (task, rank, rel, 0, title, (info + '；' if info else '') + '仅定位', '')
 
 
 def main():
@@ -137,8 +134,8 @@ def main():
     scope.add_argument('--project', help='仅查指定项目目录名')
     parser.add_argument('--since', type=date.fromisoformat)
     parser.add_argument('--until', type=date.fromisoformat)
-    parser.add_argument('--show', action='store_true', help='展开命中小节和页级出处，不展开任务')
-    parser.add_argument('--all', action='store_true', help='含出处、根入口、角色文件、已结束任务及子串')
+    parser.add_argument('--show', action='store_true', help='展开命中小节，不展开任务')
+    parser.add_argument('--all', action='store_true', help='含根入口、角色文件、已结束任务及子串')
     parser.add_argument('words', nargs='*')
     args, literals = parser.parse_known_args()
     args.words.extend(literals)
@@ -160,18 +157,19 @@ def main():
         patterns[word.casefold()] = re.compile(literal, re.I)
     matches = [(word, hit) for path in files(args) if path.is_file() and path.resolve() == path
                for word, hit in hits(path, patterns, args)]
-    direct = {word for word, hit in matches if hit[1] < 6}
+    direct = {word for word, hit in matches if hit[1] < 5}
     seen = set()
     group = None
-    for word, (task, rank, path, start, number, section, info, detail) in sorted(matches, key=lambda item: item[1]):
+    for word, (task, rank, path, start, section, info, detail) in sorted(matches, key=lambda item: item[1]):
         key = (path, 0 if task else start)
-        if key in seen or (rank == 6 and word in direct and not args.all):
+        if key in seen or (rank == 5 and word in direct and not args.all):
             continue
         if group != task:
             print('== 本机历史 ==' if args.journal else '== 短期任务 ==' if task else '== 长期记忆与入口 ==')
             group = task
         seen.add(key)
-        print(f'[{REASONS[rank]}: {word}] {path}:{number}  {section}  [{info}]')
+        suffix = f'  [{info}]' if info else ''
+        print(f'[{REASONS[rank]}: {word}] {path}  {section}{suffix}')
         if detail:
             print(detail)
     if not seen:

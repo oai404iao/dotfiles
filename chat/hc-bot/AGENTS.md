@@ -27,7 +27,7 @@ hc 委派仅限 Router 所在 machine：不跨 machine 启动或续派 Worker，
 ## 操作入口
 
 - 运行 `hc --skill` 获取当前版本协作手册，参数以 `hc <command> --help` 为准；不在本目录复制 CLI 手册。
-- 派发前读取 [memory.md](memory.md)，用 router-memory 的 `search.sh` 检索长期记忆与活跃任务 `.local/tasks/`（活跃任务按 Router、Worker 编号的查询见 [router-active-tasks skill](.agents/skills/router-active-tasks/SKILL.md)），只读命中小节及其出处与边界。追溯缘由单查 `search.sh --journal`，历史不作当前事实或授权。接续按任务 ID、Router、Worker 消歧，定位项目、既有 Worker 和地址；记忆是索引，操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
+- 派发前读取 [memory.md](memory.md)，用 router-memory 的 `search.sh` 检索长期记忆与活跃任务 `.local/tasks/`（活跃任务按 Router、Worker 编号的查询见 [router-active-tasks skill](.agents/skills/router-active-tasks/SKILL.md)），只读命中小节和适用条件。核对依据时按 router-memory 查本机私有定位。追溯缘由单查 `search.sh --journal`，历史不作当前事实或授权。接续按任务 ID、Router、Worker 消歧，定位项目、既有 Worker 和地址；记忆是索引，操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
 - 先查 `hc templates` 是否有合适角色（每个角色对应 `bots/<role>/` 下的 `SOUL.md` 与 `MEMORY.md`）；派发前做三项前置门禁核对：① 同 `cwd` 若已有活跃写 Worker，须走 `orchestrator` 或独立 `worktree`；② 涉及 SSH / `sudo` / 外部鉴权时先核对凭据或免密状态；③ 全局分析与架构取舍选 `architect`（`agy`），知识删减、定稿与文风把关选 `curator`（`agy`），机械整理和常规同步用脚本或 `pi`，其余按模板分工。按[共享派发入口](bots/_shared/protocol.md#派发与回执)启动并核对首条消息。
 - 使用启动结果返回的实际终端地址。历史远端会话的 `machine/terminal` 地址仅供核查，不作为续派入口。不把本机路径或文件工具当作远端文件系统。
 

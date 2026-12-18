@@ -41,7 +41,7 @@ def test_default_and_expanded(tmp_path):
     first = search(tmp_path, 'omp')
     assert first.count('.local/tasks/working.md') == 1 and 'active-tasks/' not in first
     assert first.index('使用OMP') < first.index('配置') < first.index('omp.md') < first.index('本地扩展')
-    assert '待核实' in first and '上游仓库' in first and '别名' in first
+    assert '待核实' not in first and '2026-10-01' not in first and '上游仓库' in first and '别名' in first
     assert 'working.md' in first and '旧状态.md' in first
     assert first.count('body.md') == 1 and '内容不回显' not in first and 'extra' not in first
     assert 'noise.md' not in first and 'done.md' not in first and 'cancelled.md' not in first
@@ -73,8 +73,8 @@ def test_sections_and_history(tmp_path):
     page = tmp_path / 'memory/projects/local/test.md'
     page.write_text('---\nkeywords: [OMP, 工具链]\nsource: S19\n---\n# 工具\n## 本机\nOMP 已启用\n## 生产\nOMP 未启用\n## 其他\n不相关\n')
     hits = search(tmp_path, '--show', '--project', 'local', 'OMP')
-    assert 'test.md:7' in hits and '已启用' in hits and 'test.md:9' in hits and '未启用' in hits
-    assert 'S19' in hits and '不相关' not in hits and '上游仓库' not in hits
+    assert hits.count('test.md ') == 2 and '已启用' in hits and 'test.md:' not in hits and '未启用' in hits
+    assert 'S19' not in hits and '不相关' not in hits and '上游仓库' not in hits
     alias = search(tmp_path, '--show', '工具链')
     assert '仅定位' in alias and '已启用' not in alias
     folder = tmp_path / '.local/journal'
@@ -85,12 +85,11 @@ def test_sections_and_history(tmp_path):
     full = search(tmp_path, '--all', '--show', 'OMP')
     assert '草案' not in full and '搁置' not in full
     history = search(tmp_path, '--journal', '--since', '2026-12-17', '--until', '2026-12-18', '--show', 'OMP')
-    assert '非现状' in history and 'Pi S20' in history and '重启' not in history and 'test.md' not in history
+    assert '非现状' in history and 'Pi S20' not in history and '重启' not in history and 'test.md' not in history
 
 
-def test_source_only_locates_page(tmp_path):
+def test_source_is_not_searchable(tmp_path):
     sample(tmp_path)
     (tmp_path / 'memory/report.md').write_text('---\nsource: Router 核对 t20g 报告\n---\n# 项目\n## 本机\n仅本机启用\n')
-    result = search(tmp_path, '--all', '--show', 't20g')
-    assert '出处' in result and 'report.md:2' in result and '仅定位' in result
-    assert '仅本机启用' not in result
+    result = subprocess.run([tmp_path / ENTRY, '--all', '--show', 't20g'], capture_output=True, text=True)
+    assert result.returncode == 1 and 'report.md' not in result.stdout

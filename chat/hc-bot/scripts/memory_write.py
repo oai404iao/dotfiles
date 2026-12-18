@@ -199,8 +199,8 @@ def write_journal(root, path, expected, candidate):
         if not candidate.startswith(current or header):
             raise ValueError('keep the dated header and existing journal entries')
         entry = candidate[len(current or header):].decode().strip()
-        if not entry.startswith('## ') or '\n出处：' not in entry:
-            raise ValueError('append a heading and source')
+        if not entry.startswith('## ') or not entry.partition('\n')[2].strip() or '\n出处：' in entry:
+            raise ValueError('append a heading and decision; keep sources in private reports')
         path.parent.mkdir(mode=0o700, exist_ok=True)
         return replace(path, current, candidate, private=True)
 

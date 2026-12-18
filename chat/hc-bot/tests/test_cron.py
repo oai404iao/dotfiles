@@ -59,6 +59,7 @@ def test_receipt_and_shared_window():
     calls = invoke('sleep')
     assert calls[0] == ['run', '--bg', '--no-parent', '--cwd', os.getcwd(), '--name', 'cron-sleep', '--label', 'herdr.space=sp1', '--', 'pi']
     assert calls[-1][:4] == ['send', '--if', 'idle', 't1']
+    assert 'scripts/sleep_fanout.py' in calls[-1][-1] and '--review' in calls[-1][-1]
     data = json.loads(STATE.read_text())
     pending = data['pending']
     assert 'last_success' not in data
@@ -89,6 +90,29 @@ def test_receipt_and_shared_window():
     assert 'herdr.space=sp1' in calls[1]
     assert '--since ' + data['last_success'] in calls[-1][-1]
     assert json.loads(STATE.read_text())['tasks'] == {'sleep': 't1', 'deep-sleep': 't2'}
+
+
+def test_failed_weekly_daily_catches_up_without_weekly_receipt(monkeypatch):
+    terminal('idle', task='deep-sleep')
+    prompt = invoke('deep-sleep')[-1][-1]
+    assert prompt.index('sleep_fanout.py') < prompt.index('deep_sleep.py') < prompt.index('--success')
+    data = json.loads(STATE.read_text())
+    old = data['pending']['token']
+    assert 'last_success' not in data
+    terminal('working', task='deep-sleep')
+    assert invoke('sleep', code=1) == [['get', 't1']]
+    terminal('done', task='deep-sleep', turn=1)
+    terminal('idle', 't2')
+    Path('run').write_text('{"address":"t2"}')
+    prompt = invoke('sleep')[-1][-1]
+    assert data['since'] in prompt and 'deep_sleep.py' not in prompt
+    daily = json.loads(STATE.read_text())['pending']
+    monkeypatch.setenv('HC_TERMINAL_ID', 't2')
+    terminal('working', 't2')
+    invoke('sleep', '--success', daily['token'])
+    monkeypatch.setenv('HC_TERMINAL_ID', 't1')
+    invoke('deep-sleep', '--success', old, code=1)
+    assert json.loads(STATE.read_text())['last_success'] == daily['until']
 
 
 @pytest.mark.parametrize('state', ['working', 'blocked', 'error', None])

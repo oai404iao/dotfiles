@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from memory_write import read_version, write_drafts, write_journal, write_topic
 
 
-BASE = b'---\ntype: infrastructure\nkeywords: [Blue]\nverified: null\nsource: S17\n---\n# Blue\nOld\nKeep\n'
+BASE = b'---\ntype: infrastructure\nkeywords: [Blue]\n---\n# Blue\nOld\nKeep\n'
 NEW = BASE.replace(b'Old', b'New (S18)')
 
 
@@ -46,10 +46,17 @@ def test_correct_once(tmp_path, topic):
 
 def test_topic_validation(tmp_path, topic):
     expected = sha256(BASE).hexdigest()
+    with pytest.raises(ValueError, match='frontmatter keys'):
+        write_topic(tmp_path, topic, expected, BASE.replace(b'type:', b'source: S17\ntype:'), night=False)
     with pytest.raises(ValueError, match='keywords'):
         write_topic(tmp_path, topic, expected, BASE.replace(b'[Blue]', b'[123]'), night=False)
     with pytest.raises(ValueError, match='duplicate YAML key'):
-        write_topic(tmp_path, topic, expected, BASE.replace(b'source:', b'source: old\nsource:'), night=False)
+        write_topic(tmp_path, topic, expected, BASE.replace(b'type:', b'type: old\ntype:'), night=False)
+
+
+def test_night_rejects_root(tmp_path, topic):
+    with pytest.raises(ValueError, match='night cannot edit'):
+        read_version(tmp_path, tmp_path / 'memory.md', 'night')
 
 
 def test_night_local_edit(tmp_path, topic):
@@ -177,7 +184,7 @@ def test_manual_journal(tmp_path, topic):
     (tmp_path / '.gitignore').write_text('/.local/\n')
     path = tmp_path / '.local/journal/2026-12-17.md'
     version, _ = read_version(tmp_path, path, 'journal')
-    entry = '# 2026-12-17（新加坡时间）\n\n## 取舍\n出处：S20\n'.encode()
+    entry = '# 2026-12-17（新加坡时间）\n\n## 取舍\n选择甲\n'.encode()
     assert write_journal(tmp_path, path, version, entry)
     assert path.stat().st_mode & 0o777 == 0o600 and path.parent.stat().st_mode & 0o777 == 0o700
     with pytest.raises(ValueError, match='snapshot'):
@@ -186,5 +193,7 @@ def test_manual_journal(tmp_path, topic):
         read_version(tmp_path, path, 'night')
     version, _ = read_version(tmp_path, path, 'journal')
     with pytest.raises(ValueError):
-        write_journal(tmp_path, path, version, entry.replace(b'S20', b'S21'))
-    assert write_journal(tmp_path, path, version, entry + '\n## 纠正\n出处：S21\n'.encode())
+        write_journal(tmp_path, path, version, entry.replace('甲'.encode(), '乙'.encode()))
+    with pytest.raises(ValueError, match='private reports'):
+        write_journal(tmp_path, path, version, entry + '\n## 旧格式\n出处：S21\n'.encode())
+    assert write_journal(tmp_path, path, version, entry + '\n## 纠正\n选择乙\n'.encode())

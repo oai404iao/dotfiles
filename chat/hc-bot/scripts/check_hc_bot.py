@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import ast
-import datetime
 import re
 import sys
 from pathlib import Path
@@ -26,7 +25,7 @@ MEMORY_DIR_TYPE_MAP: dict[str, set[str]] = {
     "knowledge": {"knowledge"},
     "user": {"user"},
 }
-TOPIC_KEYS = {"type", "keywords", "verified", "source"}
+TOPIC_KEYS = {"type", "keywords"}
 BOT_MEMORY_MAX_LINES = 80
 ROLE_SKILL_BINDINGS: dict[str, tuple[str, ...]] = {
     "architect": ("skills/architect/SKILL.md", "playbooks/prototype.md"),
@@ -41,7 +40,6 @@ PROTOCOL_REQUIRED_MARKERS = (
     "猜测",
 )
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -142,16 +140,6 @@ def _expected_topic_types(memory_root: Path, md_file: Path) -> set[str] | None:
     return MEMORY_DIR_TYPE_MAP.get(top_dir)
 
 
-def _valid_verified(value: Any) -> bool:
-    if value is None:
-        return True
-    if isinstance(value, datetime.date):
-        return True
-    if isinstance(value, str) and DATE_RE.match(value):
-        return True
-    return False
-
-
 def check_memory_topics(root: Path) -> list[str]:
     errors: list[str] = []
     memory_root = root / "memory"
@@ -190,11 +178,6 @@ def check_topic(root: Path, md_file: Path, raw_text: str) -> list[str]:
     keywords = fm.get("keywords")
     if not isinstance(keywords, list) or not keywords or not all(isinstance(k, str) and k.strip() for k in keywords):
         errors.append(f"{rel}: 'keywords' must be a non-empty list of strings")
-    if not _valid_verified(fm.get("verified")):
-        errors.append(f"{rel}: 'verified' must be null or YYYY-MM-DD, got {fm.get('verified')!r}")
-    source = fm.get("source")
-    if not isinstance(source, str) or not source.strip():
-        errors.append(f"{rel}: 'source' must be a non-empty string")
     if "~/.local/state/agents/tmp" in raw_text or "/.local/state/agents/tmp" in raw_text:
         # disk.md explicitly documents historical cleanup of ~/.local/state/agents/tmp
         if rel.as_posix() != "memory/infrastructure/disk.md":
