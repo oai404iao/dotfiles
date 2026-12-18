@@ -1,11 +1,13 @@
 ---
 name: router-active-tasks
-description: 维护 hc-bot Router 的活跃任务索引 memory/active-tasks/（派发任务的地址、负责 Worker、进度与阻塞）。用于新增、检索、更新、清理活跃任务记录；记录格式与 tasks.sh 命令以本 skill 为准。
+description: 维护 hc-bot Router 的活跃任务索引 .local/tasks/（派发任务的地址、负责 Worker、进度与阻塞）。用于新增、检索、更新、清理活跃任务记录；记录格式与 tasks.sh 命令以本 skill 为准。
 ---
 
 # 活跃任务
 
-`memory/active-tasks/<id>.md` 是短期记忆，记录会变化的进度：未提交、未推送、未部署、未安装、待联调、待用户决定。只记 hc 查不到的任务地址、负责 Worker、用户要求要点、已核实进度、阻塞与下一步；不记实现结论与验收证据（报告里有）。终端状态以 `hc ls` / `hc get` 为准。Router 直接维护，不提交（目录已被 Git 忽略）。
+`.local/tasks/<id>.md` 是短期记忆，记录会变化的进度：未提交、未推送、未部署、未安装、待联调、待用户决定。只记 hc 查不到的任务地址、负责 Worker、用户要求要点、已核实进度、阻塞与下一步；不记实现结论与验收证据（报告里有）。终端状态以 `hc ls` / `hc get` 为准。Router 直接维护，不提交（目录已被 Git 忽略）。
+
+本机只维护 `.local/tasks/` 一份。迁移后 `memory/active-tasks/` 是兼容软链，不在旧路径另建目录。若两处各有独立目录，先核对差异，不覆盖或合并。
 
 ## 记录格式
 

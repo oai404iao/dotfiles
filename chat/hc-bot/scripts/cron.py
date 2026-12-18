@@ -32,6 +32,32 @@ def hc(command, *args):
     return result
 
 
+def router_space(target):
+    try:
+        app = subprocess.run(['herdr-app', 'ls'], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        app = None
+    if app and app.returncode == 0:
+        local = [s for s in json.loads(app.stdout)['spaces'] if s['machine'] is None]
+        for space in local:
+            if target and any(p['terminal'] == target['address'] for tab in space.get('tabs', [])
+                              for p in tab['terminals']):
+                return space['id']
+        spaces = {s['id'] for s in local if s['name'] == 'hc-bot'}
+    else:
+        # A closed window leaves its local pane labels on live core terminals.
+        spaces = set()
+        for row in hc('ls')['terminals']:
+            if '/' in row['address'] or not (row.get('where') or '').startswith('hc-bot / '):
+                continue
+            owner = hc('get', row['address'])
+            if owner and owner['labels'].get('herdr.space'):
+                spaces.add(owner['labels']['herdr.space'])
+    if len(spaces) != 1:
+        raise RuntimeError('cannot identify a unique local hc-bot space')
+    return spaces.pop()
+
+
 def inspect(task, address):
     if not re.fullmatch(r't[a-z0-9]+', address):
         raise ValueError('expected local terminal ID')
@@ -53,7 +79,7 @@ def status(info):
     return report['state']
 
 
-def dispatch(data, task, now):
+def dispatch(data, task, now, log):
     since = data.get('last_success') or data.setdefault('since', (now - timedelta(days=1)).isoformat())
     if datetime.fromisoformat(since) >= now:
         raise ValueError('invalid window')
@@ -65,9 +91,21 @@ def dispatch(data, task, now):
             raise RuntimeError(f'{address}: {status(info)}')
         if name == task:
             target = info
+    labels = []
+    try:
+        space = router_space(target)
+        if not isinstance(space, str) or not space or '/' in space:
+            raise ValueError('invalid local space ID')
+        label = f'herdr.space={space}'
+        if not target:
+            labels = ['--label', label]
+        elif target.get('labels', {}).get('herdr.space') != space:
+            hc('label', target['address'], label)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        print(now.isoformat(), task, 'visibility degraded:', exc, file=log)
     if not target:
         address = hc('run', '--bg', '--no-parent', '--cwd', ROOT,
-                     '--name', f'cron-{task}', '--', 'pi')['address']
+                     '--name', f'cron-{task}', *labels, '--', 'pi')['address']
         bindings[task] = address
         hc('wait', '--timeout', '45', address)
     else:
@@ -81,7 +119,7 @@ def dispatch(data, task, now):
     until = now.isoformat()
     prompt = (f'你是 hc-bot 专用定时 Router。按 .agents/skills/router-memory-sleep/SKILL.md '
               f'无人值守边界执行 {task}，采集参数 --since {since} --until {until}。'
-              '禁止删除、改规则或授权。仅全部成功后，最后一步在仓库根目录运行 '
+              '人工输入和各角色 lesson_refs 分开核对，先提取再查重。禁止删除、改规则或授权。仅全部成功后，最后一步在仓库根目录运行 '
               f'uv run --no-project python scripts/cron.py {task} --success {token}。'
               '失败、部分完成、待决阻塞均不执行回执。')
     # hc 0.1.23 has no --if done. Recheck above and never retry a send.
@@ -124,7 +162,7 @@ def main():
                 if args.success:
                     result = success(data, args.task, args.success)
                 else:
-                    result = dispatch(data, args.task, now)
+                    result = dispatch(data, args.task, now, log)
             finally:
                 tmp = STATE.with_suffix('.new')
                 tmp.write_text(json.dumps(data, indent=2) + '\n')

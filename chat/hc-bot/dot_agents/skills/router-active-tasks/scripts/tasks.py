@@ -14,9 +14,8 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "scripts"))
 from check_hc_bot import UniqueLoader
 from memory_write import digest, locked, replace
-from memory_status import ACTIVE_STATUSES, CLOSED_STATUSES
+from memory_status import ACTIVE_STATUSES, CLOSED_STATUSES, LEGACY_TASKS, TASKS, task_directory
 
-DEFAULT_DIR = ROOT / "memory" / "active-tasks"
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]+\Z")
 
 
@@ -137,7 +136,7 @@ def fields(parser, update=False):
 
 def main():
     parser = argparse.ArgumentParser(description='Manage active task Markdown records')
-    parser.add_argument('--directory', type=Path, default=DEFAULT_DIR)
+    parser.add_argument('--directory', type=Path)
     sub = parser.add_subparsers(dest='command', required=True)
     fields(sub.add_parser('add'))
     block = sub.add_parser('block', help='record a withdrawal without an assigned worker')
@@ -157,7 +156,11 @@ def main():
     try:
         if getattr(args, 'id', None) is not None:
             identifier(args.id)
+        if args.directory is None or args.directory.absolute() in (ROOT / TASKS, ROOT / LEGACY_TASKS):
+            args.directory = task_directory(ROOT)
         args.directory = args.directory.resolve()
+        if args.command in ('add', 'block'):
+            args.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         records = read_all(args.directory)
         if args.command == 'search':
             found = []

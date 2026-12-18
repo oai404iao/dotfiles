@@ -70,3 +70,17 @@ def test_show_reports_missing_session(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "未找到前缀" in result.stderr
+
+
+def test_lessons_hide_tools_and_sensitive_text(tmp_path):
+    folder = tmp_path / '.local/state/pi/agent/sessions'
+    folder.mkdir(parents=True)
+    messages = [dict(role='assistant', content=[dict(type='text', text=text),
+                dict(type='toolCall', name='bash', arguments={'command': 'private'})])
+                for text in ['旧版不支持', '根因 password=private', 'private']]
+    (folder / 'sample.jsonl').write_text('\n'.join(json.dumps(dict(type='message', message=m)) for m in messages))
+    out = subprocess.check_output([sys.executable, str(SCRIPT), 'show', 'sample', '--source', 'pi',
+                                   '--lessons', '--full', '--format', 'json'], env={**os.environ, 'HOME': str(tmp_path)})
+    assert b'private' not in out
+    assert [(e['line'], e['content'], e['redacted']) for e in json.loads(out)['events']] == [
+        (1, '旧版不支持', False), (2, '', True)]

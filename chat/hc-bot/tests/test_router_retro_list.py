@@ -161,3 +161,119 @@ def test_forwarded_receipt_with_followup_requires_review(tmp_path):
     assert [(e['line'], e['content']) for e in events] == [
         (1, '开始'), (3, note), (5, '纠正：只查测试环境'), (7, '好的')]
     assert all(e['identity'] == 'unverified' and e['quoted_receipt'] for e in events[1:3])
+
+
+def test_lesson_refs_only_index_in_window_assistant_text(tmp_path):
+    write_lines(tmp_path / '.local/state/pi/agent/sessions/pi.jsonl', [
+        dict(type='message', timestamp=ts, message=dict(role=role, content=text))
+        for ts, role, text in [(START, 'user', '根因 private'), (START, 'assistant', '旧版不支持 private'),
+                               (START, 'assistant', '完成'), (END, 'assistant', 'memory_note: private')]
+    ])
+    folder = tmp_path / '.gemini/antigravity-cli/conversations'
+    folder.mkdir(parents=True)
+    with closing(sqlite3.connect(folder / 'agy.db')) as db, db:
+        db.executescript('''CREATE TABLE trajectory_meta (cascade_id TEXT);
+            CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB);
+            CREATE TABLE steps (idx, step_type, status, metadata, step_payload, error_details);''')
+        for idx, field in [(7, 10), (8, 26)]:
+            text = b'memory_note: private'
+            payload = b'\xa2\x01' + bytes([len(text)+2, field, len(text)]) + text
+            db.execute('INSERT INTO steps VALUES (?,15,3,?,?,NULL)', (idx, bytes.fromhex('0a060880f2d6ca06'), payload))
+    assert {s['harness']: s['delivery_refs'] for s in listing(tmp_path)['sessions']} == {'pi': [2, 3], 'agy': [7]}
+    assert {s['harness']: s['lesson_refs'] for s in listing(tmp_path)['sessions']} == {'pi': [2], 'agy': [7]}
+
+
+def evidence(home, sid, mode):
+    out = subprocess.check_output(
+        [sys.executable, '-B', str(SCRIPT), 'show', sid, '--since', START, '--until', END,
+         mode, '--full', '--format', 'json'], env={**os.environ, 'HOME': str(home)}, text=True)
+    assert 'private' not in out
+    return json.loads(out)['events']
+
+
+def test_answer_window_and_pairing(tmp_path):
+    questions = [dict(question=q, options=[dict(label='甲'), dict(label='乙')], multiSelect=m)
+                 for q, m in [('选谁', False), ('哪些', True)]]
+    call = dict(type='toolCall', name='ask_user_question', id='call', arguments=dict(questions=questions))
+    first = dict(questionIndex=0, question='选谁', kind='custom', answer='另选')
+    second = dict(questionIndex=1, question='哪些', kind='multi', selected=['乙'], answer=None)
+    details = dict(cancelled=False, answers=[second, first])
+    result = dict(role='toolResult', toolName=call['name'], toolCallId='call', isError=False,
+                  details=details, content='private')
+    request = dict(type='message', timestamp='2025-12-31T23:59:59Z', id='q',
+                   message=dict(role='assistant', content=[call]))
+    reply = dict(type='message', timestamp=START, parentId='q', message=result)
+    path = tmp_path / '.local/state/pi/agent/sessions/a.jsonl'
+    write_lines(path, [request, reply])
+    row, = listing(tmp_path)['sessions']
+    assert (row['user_turns'], row['answer_refs']) == (0, [2])
+    events = evidence(tmp_path, 'a', '--answers')
+    assert [(e['question_line'], e['line'], e['question_index'], e['kind']) for e in events] == [
+        (1, 2, 1, 'multi'), (1, 2, 0, 'custom')]
+    assert '乙' in events[0]['content'] and '另选' in events[1]['content']
+    option = dict(first, kind='option', answer='甲')
+    hidden = dict(second, notes='password=private')
+    write_lines(path, [request, dict(reply, message=dict(result, details=dict(details, answers=[option, hidden])))])
+    chosen, masked = evidence(tmp_path, 'a', '--answers')
+    assert json.loads(chosen['content'])['answer'] == '甲'
+    assert masked['redacted'] and not masked['content']
+    invalid = [dict(result, toolName='bash'), dict(result, role='assistant'),
+               dict(result, toolCallId='cal'), dict(result, isError=True),
+               dict(result, details=dict(details, cancelled=True))]
+    for item in [dict(first, questionIndex=False), dict(first, question='错'), dict(first, kind='option'),
+                 dict(first, answer='<hc from="t2">转述</hc>'), dict(second, selected=['丙'])]:
+        invalid.append(dict(result, details=dict(details, answers=[item])))
+    malformed = [dict(reply, timestamp=END), dict(reply, parentId='x')]
+    malformed.extend(dict(reply, message=m) for m in invalid)
+    for bad in malformed:
+        write_lines(path, [request, bad])
+        assert evidence(tmp_path, 'a', '--answers') == []
+
+
+def test_delivery_positions_keep_repeated_receipts_and_unreported_turns(tmp_path):
+    receipt = '<hc from="t2 reviewer">APPROVED_CLEANED | 报告</hc>'
+    write_lines(tmp_path / '.local/state/pi/agent/sessions/a.jsonl', [
+        dict(type='message', timestamp=START, message=dict(role=role, content=text)) for role, text in [
+            ('user', receipt), ('assistant', '交付一'), ('user', receipt), ('assistant', '交付二'),
+            ('user', '继续'), ('assistant', '密码=private')]])
+    row, = listing(tmp_path)['sessions']
+    assert row['lesson_refs'] == [] and row['delivery_refs'] == [1, 2, 3, 4, 6]
+    assert [e['line'] for e in evidence(tmp_path, 'a', '--deliveries')] == row['delivery_refs']
+
+
+def test_delivery_index_keeps_send_location_without_command(tmp_path):
+    send = dict(type='toolCall', name='bash', arguments=dict(command="hc send t2 'DONE | private'"))
+    write_lines(tmp_path / '.local/state/pi/agent/sessions/a.jsonl', [
+        dict(type='message', timestamp=START, message=dict(role='assistant', content=[send]))])
+    event, = evidence(tmp_path, 'a', '--deliveries')
+    assert event['line'] == 1 and not event['tool_calls'] and not event['content']
+
+
+def test_pi_refs_never_match_unrelated_message_sequence(tmp_path):
+    write_lines(tmp_path / '.local/state/pi/agent/sessions/a.jsonl', [
+        dict(type='session', id='a'),
+        dict(type='message', timestamp=START, message=dict(role='assistant', content='memory_note: A')),
+        dict(type='message', timestamp=START, message=dict(role='custom', content='private'))])
+    for mode in ['--lessons', '--deliveries']:
+        event, = evidence(tmp_path, 'a', mode)
+        assert (event['line'], event['seq']) == (2, 1)
+
+
+def test_agy_send_with_thought_has_position_only(tmp_path):
+    def field(tag, value):
+        return tag + bytes([len(value)]) + value
+
+    folder = tmp_path / '.gemini/antigravity-cli/conversations'
+    folder.mkdir(parents=True)
+    args = json.dumps(dict(CommandLine="hc send t2 'DONE | private'")).encode()
+    call = field(b'\x12', b'run_command') + field(b'\x1a', args)
+    payload = field(b'\xa2\x01', field(b'\x1a', b'memory_note: private') + field(b'\x3a', call))
+    with closing(sqlite3.connect(folder / 'agy.db')) as db, db:
+        db.executescript('''CREATE TABLE trajectory_meta (cascade_id TEXT);
+            CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB);
+            CREATE TABLE steps (idx, step_type, status, metadata, step_payload, error_details);''')
+        db.execute("INSERT INTO steps VALUES (7,15,3,X'0a060880f2d6ca06',?,NULL)", (payload,))
+    row, = listing(tmp_path)['sessions']
+    assert row['delivery_refs'] == [7] and row['lesson_refs'] == []
+    event, = evidence(tmp_path, 'agy', '--deliveries')
+    assert event['seq'] == 7 and not event['content'] and not event['tool_calls']

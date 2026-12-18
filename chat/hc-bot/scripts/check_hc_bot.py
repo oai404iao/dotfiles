@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from memory_status import ACTIVE_STATUSES
+from memory_status import ACTIVE_STATUSES, task_directory
 
 REQUIRED_SOUL_SECTIONS = (
     "## Identity & Scope",
@@ -21,11 +21,10 @@ REQUIRED_SOUL_SECTIONS = (
 )
 PROTOCOL_REF = "~/chat/hc-bot/bots/_shared/protocol.md"
 MEMORY_DIR_TYPE_MAP: dict[str, set[str]] = {
-    "services": {"service"},
+    "infrastructure": {"infrastructure"},
     "projects": {"project"},
-    "research": {"research"},
-    "maintenance": {"maintenance"},
-    "environment": {"environment", "network", "tooling"},
+    "knowledge": {"knowledge"},
+    "user": {"user"},
 }
 TOPIC_KEYS = {"type", "keywords", "verified", "source"}
 BOT_MEMORY_MAX_LINES = 80
@@ -139,8 +138,6 @@ def check_skill_frontmatter(root: Path) -> list[str]:
 
 def _expected_topic_types(memory_root: Path, md_file: Path) -> set[str] | None:
     rel = md_file.relative_to(memory_root)
-    if rel.as_posix() == "machines.md":
-        return {"machine"}
     top_dir = rel.parts[0]
     return MEMORY_DIR_TYPE_MAP.get(top_dir)
 
@@ -163,6 +160,10 @@ def check_memory_topics(root: Path) -> list[str]:
     for md_file in sorted(memory_root.rglob("*.md")):
         if "active-tasks" in md_file.relative_to(memory_root).parts:
             continue
+        if md_file.is_symlink() and md_file.parent == memory_root / "environment":
+            if not md_file.is_file() or not md_file.resolve().is_relative_to(memory_root.resolve()):
+                errors.append(f"{md_file}: broken compatibility link")
+            continue
         errors.extend(check_topic(root, md_file, md_file.read_text(encoding="utf-8")))
     return errors
 
@@ -182,7 +183,9 @@ def check_topic(root: Path, md_file: Path, raw_text: str) -> list[str]:
             f"{rel}: frontmatter keys must be exactly {sorted(TOPIC_KEYS)}, got {sorted(keys, key=str)}"
         )
     expected_types = _expected_topic_types(memory_root, md_file)
-    if expected_types and (not isinstance(fm.get("type"), str) or fm["type"] not in expected_types):
+    if not expected_types:
+        errors.append(f"{rel}: unknown topic directory")
+    elif (not isinstance(fm.get("type"), str) or fm["type"] not in expected_types):
         errors.append(f"{rel}: type must be one of {sorted(expected_types)}, got {fm.get('type')!r}")
     keywords = fm.get("keywords")
     if not isinstance(keywords, list) or not keywords or not all(isinstance(k, str) and k.strip() for k in keywords):
@@ -194,14 +197,17 @@ def check_topic(root: Path, md_file: Path, raw_text: str) -> list[str]:
         errors.append(f"{rel}: 'source' must be a non-empty string")
     if "~/.local/state/agents/tmp" in raw_text or "/.local/state/agents/tmp" in raw_text:
         # disk.md explicitly documents historical cleanup of ~/.local/state/agents/tmp
-        if rel.as_posix() != "memory/maintenance/disk.md":
+        if rel.as_posix() != "memory/infrastructure/disk.md":
             errors.append(f"{rel}: contains unmigrated '.local/state/agents/tmp' path")
     return errors
 
 
 def check_active_tasks(root: Path) -> list[str]:
     errors: list[str] = []
-    active_dir = root / "memory" / "active-tasks"
+    try:
+        active_dir = task_directory(root)
+    except ValueError as exc:
+        return [str(exc)]
     if not active_dir.exists():
         return errors
     for task_file in sorted(active_dir.glob("*.md")):
@@ -236,6 +242,9 @@ def check_markdown_links(root: Path) -> list[str]:
         if sub_dir.exists():
             targets.extend(sorted(sub_dir.rglob("*.md")))
 
+    targets.extend(p for p in (root / "memory").rglob("*.md")
+                   if "active-tasks" not in p.relative_to(root).parts and p.is_file()
+                   and p.resolve().is_relative_to(root / "memory"))
     for md_file in targets:
         rel = md_file.relative_to(root)
         in_fence = False

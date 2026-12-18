@@ -225,20 +225,16 @@ def decode_agy_step_detail(
 
     if step_type == 15:
         text = ""
-        thought = ""
         tool_calls: list[dict[str, Any]] = []
         for fn, wt, val in fields:
             if fn == 20 and wt == 2:
                 for sfn, swt, sval in parse_pb_fields(val):
                     if sfn in (1, 8) and swt == 2 and not text:
                         text = pb_str(sval)
-                    elif sfn == 3 and swt == 2 and not thought:
-                        thought = pb_str(sval)
                     elif sfn == 7 and swt == 2:
                         tc = decode_agy_tool_call_msg(sval)
                         if tc:
                             tool_calls.append({"name": tc["name"], "args": tc["args"]})
-        content = text or (f"[thought] {thought}" if thought else "")
         return (
             {
                 "seq": idx,
@@ -248,7 +244,7 @@ def decode_agy_step_detail(
                 "tool_args": None,
                 "tool_calls": tool_calls,
                 "is_error": False,
-                "content": content,
+                "content": text,
             },
             model_id,
         )
@@ -364,6 +360,8 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False,
     total_steps = 0
     user_steps = 0
     assistant_steps = 0
+    lesson_refs = []
+    deliveries = common.DeliveryRefs()
     error_steps = 0
     tool_steps = 0
     incomplete_steps = 0
@@ -413,6 +411,7 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False,
                 if not assignment:
                     assignment = common.assignment(user["content"], ts)
                 if inside:
+                    deliveries.user(idx, user["content"])
                     common.record_receipt(receipts, user["content"])
             if not inside:
                 continue
@@ -444,11 +443,15 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False,
                 tname = tname or "unknown"
                 tool_counts[tname] = tool_counts.get(tname, 0) + 1
 
-            if collect_events:
+            if collect_events or step_type == 15:
                 ev, detail_mid = decode_agy_step_detail(idx, step_type, status, metadata, payload, err_raw, tz)
                 if detail_mid is not None:
                     model_ids.add(detail_mid)
-                if ev is not None:
+                if step_type == 15 and ev:
+                    deliveries.assistant(idx, ev["content"], ev["tool_calls"])
+                    if common.LESSON.search(ev["content"]):
+                        lesson_refs.append(idx)
+                if collect_events and ev is not None:
                     events.append(ev)
     except sqlite3.Error:
         return None
@@ -481,6 +484,8 @@ def parse_agy_db(db_path: Path, tz: dt.tzinfo, collect_events: bool = False,
         "total_steps": total_steps,
         "user_steps": user_steps,
         "assistant_steps": assistant_steps,
+        "lesson_refs": lesson_refs,
+        "delivery_refs": deliveries.finish(),
         "tool_steps": tool_steps,
         "error_steps": error_steps,
         "incomplete_steps": incomplete_steps,

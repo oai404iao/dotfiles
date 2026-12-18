@@ -24,5 +24,5 @@ disable-model-invocation: true
 ## 改进落在哪里
 
 - 默认只报告。确需更新长期事实或任务进度时，分别按 [router-memory](../router-memory/SKILL.md) 和 [router-active-tasks](../router-active-tasks/SKILL.md) 的权限与流程处理。发现明确撤权时立即按前者处理，不等复盘结束。
-- 角色经验交 `curator` 去重。至少两个独立事件支持同一教训时，才提议把它写进角色 `SOUL.md`。转发同一回执只算一次。
+- 角色经验交 `curator` 去重。一次可复现且后果具体的错误就可提议改动角色 `SOUL.md`。转发同一回执只算一次。
 - 只在问题发生处提出改动。能用脚本检查的，不给每个角色追加提醒。修改模板、协议、技能或职责须另有明确授权。复盘不推进[定时固化](../router-memory-sleep/SKILL.md)的成功窗口。

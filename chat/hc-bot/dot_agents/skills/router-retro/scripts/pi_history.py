@@ -48,6 +48,64 @@ def extract_pi_text(content: Any) -> str:
     return ""
 
 
+QUESTION_TOOL = "ask_user_question"
+
+
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def paired_answers(request, obj, ts, line, seq):
+    question_line, parent, asked, questions = request
+    msg = obj["message"]
+    details = msg.get("details")
+    if (not ts or not asked or asked > ts or obj.get("parentId") != parent
+            or msg.get("isError") is not False or not isinstance(details, dict)
+            or details.get("cancelled") is not False or details.get("error")
+            or not isinstance(questions, list) or not 1 <= len(questions) <= 4
+            or not isinstance(details.get("answers"), list)):
+        return []
+    events = []
+    seen = set()
+    for item in details["answers"]:
+        index = item.get("questionIndex") if isinstance(item, dict) else None
+        if type(index) is not int or not 0 <= index < len(questions) or index in seen:
+            return []
+        seen.add(index)
+        q = questions[index]
+        if (not isinstance(q, dict) or not nonempty(q.get("question"))
+                or item.get("question") != q["question"] or not isinstance(q.get("options"), list)):
+            return []
+        labels = [opt.get("label") for opt in q["options"] if isinstance(opt, dict)]
+        if (len(labels) != len(q["options"]) or not 2 <= len(labels) <= 4
+                or not all(map(nonempty, labels)) or len(set(labels)) != len(labels)):
+            return []
+        kind, answer = item.get("kind"), item.get("answer")
+        multi = q.get("multiSelect", False)
+        selected = item.get("selected", [])
+        if kind == "multi":
+            if (multi is not True or not isinstance(selected, list) or not all(v in labels for v in selected)
+                    or len(set(selected)) != len(selected) or not (selected or nonempty(answer))
+                    or (answer is not None and not nonempty(answer))):
+                return []
+        elif (multi is not False or selected or kind not in ("custom", "option") or not nonempty(answer)
+              or (kind == "option" and answer not in labels)):
+            return []
+        notes, global_note = item.get("notes", ""), details.get("globalNote", "")
+        parts = [q["question"], *labels, answer or "", notes, global_note]
+        if not all(isinstance(v, str) for v in parts):
+            return []
+        if any(common.AUTOMATED.match(v.strip()) or common.RECEIPT_PREFIX.match(v.strip()) for v in parts):
+            return []
+        redacted = any(common.SENSITIVE.search(v) for v in parts)
+        body = dict(question=q["question"], options=labels, selected=selected, answer=answer,
+                    notes=notes, globalNote=global_note)
+        events.append(dict(seq=seq, line=line, ts=ts.isoformat(), role="toolResult", tool_name=QUESTION_TOOL,
+                           question_line=question_line, question_index=index, kind=kind, identity="unverified",
+                           redacted=redacted, content="" if redacted else json.dumps(body, ensure_ascii=False)))
+    return events
+
+
 def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                  window: tuple[dt.datetime, dt.datetime] | None = None) -> dict[str, Any] | None:
     session_id = path.stem
@@ -58,6 +116,11 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
     last_ts: dt.datetime | None = None
     user_turns = 0
     assistant_turns = 0
+    lesson_refs = []
+    deliveries = common.DeliveryRefs()
+    requests = {}
+    answers = []
+    answer_refs = []
     bash_calls = 0
     test_cmds = 0
     tool_results = 0
@@ -85,6 +148,7 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                 ev_ts = common.parse_iso_ts(obj.get("timestamp"), tz)
                 ev_type = obj.get("type")
                 if ev_type == "session":
+                    requests.clear()
                     session_id = obj.get("id") or session_id
                     cwd = obj.get("cwd") or cwd
                 elif ev_type == "thinking_level_change" and not window:
@@ -95,7 +159,18 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                     if not assignment and msg.get("role") == "user" and (not window or mts and mts < window[1]):
                         assignment = common.assignment(extract_pi_text(msg.get("content")), mts)
                     seq += 1
-                    if window and not mts and msg.get("role") == "user":
+                    role = msg.get("role") or "unknown"
+                    if role == "assistant" and isinstance(msg.get("content"), list) and msg.get("stopReason") not in ("error", "aborted"):
+                        for call in msg["content"]:
+                            if not isinstance(call, dict) or call.get("type") != "toolCall" or call.get("name") != QUESTION_TOOL:
+                                continue
+                            key, args = call.get("id"), call.get("arguments")
+                            if nonempty(key) and nonempty(obj.get("id")) and isinstance(args, dict):
+                                requests[key] = None if key in requests else (line, obj["id"], mts, args.get("questions"))
+                    is_answer = role == "toolResult" and msg.get("toolName") == QUESTION_TOOL
+                    key = msg.get("toolCallId")
+                    request = requests.pop(key, None) if is_answer and nonempty(key) else None
+                    if window and not mts and (role == "user" or is_answer):
                         print(f"采集不完整：{path.name}:{line} 缺少时间", file=sys.stderr)
                     if window and not (mts and window[0] <= mts < window[1]):
                         continue
@@ -104,12 +179,12 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                             first_ts = mts
                         if last_ts is None or mts > last_ts:
                             last_ts = mts
-                    role = msg.get("role") or "unknown"
                     content = msg.get("content")
-                    text_body = extract_pi_text(content) if collect_events or role == "user" else ""
+                    text_body = extract_pi_text(content) if collect_events or role in ("user", "assistant") else ""
 
                     if role == "user":
                         user_turns += 1
+                        deliveries.user(line, text_body)
                         common.record_receipt(receipts, text_body)
                         if collect_events:
                             events.append(
@@ -127,6 +202,10 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                             )
                     elif role == "toolResult":
                         tool_results += 1
+                        if request and (paired := paired_answers(request, obj, mts, line, seq)):
+                            answer_refs.append(line)
+                            if collect_events:
+                                answers.extend(paired)
                         is_err = bool(msg.get("isError"))
                         if is_err:
                             error_tool_results += 1
@@ -136,6 +215,7 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                                     "seq": seq,
                                     "ts": mts.isoformat() if mts else "-",
                                     "role": "toolResult",
+                                    "line": line,
                                     "tool_name": msg.get("toolName") or "unknown",
                                     "tool_args": None,
                                     "tool_calls": [],
@@ -145,6 +225,8 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                             )
                     elif role == "assistant":
                         assistant_turns += 1
+                        if common.LESSON.search(text_body):
+                            lesson_refs.append(line)
                         is_err = msg.get("stopReason") == "error"
                         if is_err:
                             error_stops += 1
@@ -165,8 +247,8 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                                         cmd = args.get("command") or "" if isinstance(args, dict) else ""
                                         if isinstance(cmd, str) and TEST_CMD_RE.search(cmd):
                                             test_cmds += 1
-                                    if collect_events:
-                                        msg_tool_calls.append({"name": tname, "args": args})
+                                    msg_tool_calls.append({"name": tname, "args": args})
+                        deliveries.assistant(line, text_body, msg_tool_calls)
                         if collect_events:
                             err_msg = msg.get("errorMessage") or ""
                             full_body = text_body
@@ -177,6 +259,7 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                                     "seq": seq,
                                     "ts": mts.isoformat() if mts else "-",
                                     "role": "assistant",
+                                    "line": line,
                                     "tool_name": None,
                                     "tool_args": None,
                                     "tool_calls": msg_tool_calls,
@@ -218,6 +301,9 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
         "duration_s": round(dur, 1) if dur is not None else None,
         "user_turns": user_turns,
         "assistant_turns": assistant_turns,
+        "lesson_refs": lesson_refs,
+        "delivery_refs": deliveries.finish(),
+        "answer_refs": answer_refs,
         "bash_calls": bash_calls,
         "test_cmds": test_cmds,
         "tool_results": tool_results,
@@ -228,6 +314,7 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
     }
     if collect_events:
         result["events"] = events
+        result["_answers"] = answers
     return result
 
 

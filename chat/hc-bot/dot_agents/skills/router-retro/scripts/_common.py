@@ -250,6 +250,10 @@ def add_show_args(p: argparse.ArgumentParser, id_help: str) -> None:
     p.add_argument("--since", help="与 --until 一起限定事件窗口，默认展示整个会话")
     p.add_argument("--until", help="不含截止时刻")
     p.add_argument("--candidates", action="store_true", help="仅显示待核实的人工输入候选")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--answers", action="store_true", help="仅显示配对成功的 Pi 问答候选")
+    modes.add_argument("--deliveries", action="store_true", help="仅显示交付线索正文，不含工具参数")
+    modes.add_argument("--lessons", action="store_true", help="仅显示经验线索正文，不含工具参数")
     p.add_argument("session_id", nargs="?", help=id_help)
     p.add_argument("--id", dest="id_flag", help=f"同 session_id（支持 --id <id> 形式）")
     p.add_argument("--role", help="按 role 过滤，逗号分隔，如 user,assistant,toolResult")
@@ -278,6 +282,10 @@ def resolve_window(args: argparse.Namespace, tz: dt.tzinfo) -> tuple[dt.datetime
 
 
 def show_window(parser, args, tz):
+    if (args.answers or args.deliveries) and (args.candidates or args.tool or args.role or args.output):
+        parser.error("--answers / --deliveries 不与其他筛选或 --output 同用")
+    if args.lessons and (args.candidates or args.tool or args.role not in (None, "assistant") or args.output):
+        parser.error("--lessons 只支持 assistant 和标准输出")
     if args.candidates and (args.tool or args.role not in (None, "user") or args.output):
         parser.error("--candidates 只支持 user 和标准输出")
     if args.since is None and args.until is None:
@@ -303,6 +311,7 @@ AUTOMATED = re.compile(
     r"你是 hc-bot 专用定时 Router|Your bot home is\b|系统通知[:：]|"
     r"(?:cwd:[^\n]+\n)?汇报[:：]\s*hc send ", re.I,
 )
+LESSON = re.compile(r"memory_note|根因|踩坑|误判|不支持|绕过|反例|复现后|workaround|root cause", re.I)
 SENSITIVE = re.compile(
     r"--success\b|\bbearer\s+|-----BEGIN .*PRIVATE KEY|"
     r"(?:token|password|secret|api[_-]?key|authorization|密码|密钥|口令)[\"']?\s*[:=：]", re.I,
@@ -331,8 +340,21 @@ def format_show_output(session: dict[str, Any], args: argparse.Namespace) -> str
     max_chars = None if (args.full or args.max_chars <= 0) else args.max_chars
 
     raw_events = session.pop("events", [])
-    if args.candidates or roles == {"user"}:
+    answers = session.pop("_answers", [])
+    if args.answers:
+        raw_events = answers
+    if args.candidates or args.lessons or args.answers or args.deliveries or roles == {"user"}:
         session.pop("step_error_samples", None)
+    if args.lessons or args.deliveries:
+        refs = set(session["lesson_refs" if args.lessons else "delivery_refs"])
+        position = "line" if session["source"] == "pi" else "seq"
+        raw_events = [ev for ev in raw_events if ev.get(position) in refs]
+        for ev in raw_events:
+            ev["tool_calls"] = []
+            ev.pop("tool_args", None)
+            ev["redacted"] = bool(SENSITIVE.search(ev["content"]))
+            if ev["redacted"]:
+                ev["content"] = ""
     if args.candidates:
         raw_events = list(input_candidates(raw_events))
     events = filter_and_trim_events(raw_events, roles, tools, max_chars)
@@ -379,3 +401,36 @@ def record_receipt(receipts: dict[str, list[str]], text: str) -> None:
         tags = receipts.setdefault(sender[1], [])
         if tag[1] not in tags:
             tags.append(tag[1])
+
+
+class DeliveryRefs:
+    """Keep each incoming handoff and each turn's last visible reply, even at a window cut."""
+
+    def __init__(self):
+        self.refs = []
+        self.pending = None
+
+    def user(self, pos, text):
+        self.finish()
+        if HC_FROM.match(text.strip()) or STATUS.match(text.strip()):
+            self.refs.append(pos)
+
+    def assistant(self, pos, text, calls):
+        for call in calls:
+            args = call.get("args")
+            if call["name"] in ("bash", "run_command") and isinstance(args, dict):
+                command = args.get("command") or args.get("CommandLine")
+                if isinstance(command, str) and re.search(r"\bhc\s+send\s+", command):
+                    self.finish()
+                    self.refs.append(pos)
+                    return
+        if text.strip():
+            self.pending = pos
+        if not calls or STATUS.match(text.strip()):
+            self.finish()
+
+    def finish(self):
+        if self.pending is not None:
+            self.refs.append(self.pending)
+            self.pending = None
+        return self.refs

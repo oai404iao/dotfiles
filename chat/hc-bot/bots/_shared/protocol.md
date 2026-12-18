@@ -28,7 +28,7 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confi
 
 ## 决策记录
 
-设计稿、汇报与记忆要区分现状、建议、待决和已确认。只有可定位的用户答复能将事项转为已确认，并须保留出处。代码行为、审查通过或用户沉默都不代表授权。
+设计稿、汇报与记忆要区分现状、建议、待决和已确认。只有可定位的用户答复能将事项转为已确认，并须保留出处。代码行为、审查通过或用户沉默都不代表授权。用户决定不证明已生效。交付时在原报告注明影响下次判断的适用条件、未测项和反例，不必另写 `memory_note`。
 
 ## 结构化汇报契约（Report Packet）
 
@@ -46,7 +46,7 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confi
 ## `sub_worker`（`hc agent`）委派与隔离规范
 
 - **层级与隔离**：拆分子任务或跨能力协作时，按[派发与回执](#派发与回执)启动 `sub_worker`。`hc agent` 主会话隔离且支持跨 harness 委派，注意区分于当前 harness 内部的 `subagent` 工具。
-- **并行 worktree 隔离**：同一仓库存在多个并发写任务时，必须由 Orchestrator 或各自 Worker 预先建立独立 `git worktree` 与独立分支，禁止多 Worker 在同一工作目录并发修改；验收合并后清理临时 worktree（单 Worker 串行任务直接在目标目录执行）。隔离副本执行包管理器时须独立安装依赖，禁止软链主仓 `node_modules` 或其他可写依赖目录，只读对照先核实符号链接目标（见 `~/chat/hc-bot/memory/environment/environment.md`）。
+- **并行 worktree 隔离**：同一仓库存在多个并发写任务时，必须由 Orchestrator 或各自 Worker 预先建立独立 `git worktree` 与独立分支，禁止多 Worker 在同一工作目录并发修改；验收合并后清理临时 worktree（单 Worker 串行任务直接在目标目录执行）。隔离副本执行包管理器时须独立安装依赖，禁止软链主仓 `node_modules` 或其他可写依赖目录，只读对照先核实符号链接目标（见 `~/chat/hc-bot/memory/knowledge/environment.md`）。
 - **试错熔断与降级**：同一报错连续尝试 2–3 次仍未解决时停止自转，发 `BLOCKED` 回执说明原因与已尝试路径，由上级决定切换模型（如 `builder` 从 `sol` 切 `astra` 或拆给 `scout` 查因）或转问用户。
 - **启动参数（无匹配模板时）**：`agy` 模板命令不能裸写 `agy -i`（`hc` 会无参拉起后再发首条消息）；直接用 `hc run` 传首条消息时须用 `agy -i "<首条消息>"` 或 `agy -p "<首条消息>"`（注意 `agy` 上下文超过 200k 会退化）；`pi` 用 `pi --model <模型> --thinking <等级> "<首条消息>"`。
 - **首条消息与汇报链**：给 `sub_worker` 的首条消息包含 `cwd`、`汇报: hc send <你的 HC_TERMINAL_ID> "<状态标签> | <结论或阻塞>"`、`汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md`，以及按需补充的 `输入产物`、`任务边界`、`已知决定`。若上级首条消息包含 `Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.` 或指定 `poteto-*` skill 路径，须原样透传给下游 `sub_worker`。`sub_worker` 默认向你汇报，由你核对后再汇总给上级；仅清理自己创建且已验收的 `sub_worker` 终端，关闭时先 `hc kill <终端>` 再 `hc rm <终端>`（避免残留 `exit` 记录）。

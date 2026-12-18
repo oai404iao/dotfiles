@@ -40,14 +40,14 @@ def _make_valid_workspace(tmp: Path) -> Path:
         encoding="utf-8",
     )
 
-    svc_dir = tmp / "memory" / "services"
+    svc_dir = tmp / "memory" / "infrastructure"
     svc_dir.mkdir(parents=True)
     (svc_dir / "svc.md").write_text(
-        "---\ntype: service\nkeywords:\n- svc\nverified: 2026-12-01\nsource: hc\n---\n# Svc\n",
+        "---\ntype: infrastructure\nkeywords:\n- svc\nverified: 2026-12-01\nsource: hc\n---\n# Svc\n",
         encoding="utf-8",
     )
 
-    active_dir = tmp / "memory" / "active-tasks"
+    active_dir = tmp / ".local" / "tasks"
     active_dir.mkdir(parents=True)
     (active_dir / "task-abc.md").write_text(
         "---\nid: task-abc\ntype: active\nrouter: t1\nworkers:\n- t2\nstatus: working\nkeywords:\n- demo\nverified: null\nsource: user\n---\n# Task\n",
@@ -94,7 +94,7 @@ def test_rejects_invalid_skill_frontmatter(tmp_path: Path) -> None:
 
 def test_rejects_memory_topic_violations(tmp_path: Path) -> None:
     ws = _make_valid_workspace(tmp_path)
-    (ws / "memory" / "services" / "svc.md").write_text(
+    (ws / "memory" / "infrastructure" / "svc.md").write_text(
         "---\ntype: project\nkeywords: []\nverified: bad\nsource: \"\"\nextra: 1\n---\n"
         "See ~/.local/state/agents/tmp/out.md\n",
         encoding="utf-8",
@@ -109,7 +109,7 @@ def test_rejects_memory_topic_violations(tmp_path: Path) -> None:
 
 def test_rejects_active_task_violations(tmp_path: Path) -> None:
     ws = _make_valid_workspace(tmp_path)
-    (ws / "memory" / "active-tasks" / "task-abc.md").write_text(
+    (ws / ".local" / "tasks" / "task-abc.md").write_text(
         "---\nid: task-other\ntype: project\nworkers: t2\nstatus: bogus\nkeywords: demo\n---\n",
         encoding="utf-8",
     )
