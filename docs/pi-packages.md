@@ -10,8 +10,8 @@ downloads, manifests, lockfiles, and package checkouts remain machine-local.
 | Purpose | Declaration |
 | --- | --- |
 | Structured questions | `npm:@juicesharp/rpiv-ask-user-question@2.16.0` |
-| Codex Responses engine | `npm:@oai404iao/pi-codex-core@4.0.0` |
-| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.4.0` |
+| Codex Responses engine | `npm:@oai404iao/pi-codex-core@4.0.1` |
+| Codex patch, search, and image tools | `npm:@oai404iao/pi-codex-tools@0.4.1` |
 | Asynchronous child agents | `npm:@oai404iao/pi-subagent@1.6.1` |
 | Local or Telegram notifications | `npm:@oai404iao/pi-notify@0.2.0` |
 | Local feedback on user turns (`/rsi`) | `npm:@oai404iao/pi-rsi@0.1.0` |
@@ -88,7 +88,7 @@ does not rebuild an existing installation; use the
 
 ## Codex tools reference
 
-Core and Tools load as separate Pi extensions and share Runtime `4.0.0`.
+Core and Tools load as separate Pi extensions and share Runtime `4.0.1`.
 Runtime is an npm dependency and owns the managed config/model schemas.
 Tools supplies patching, web search, and image generation. Both extensions
 read `extensions/pi-codex/{config,models}.json`.
