@@ -176,7 +176,7 @@ notification_package = "npm:@oai404iao/pi-notify@0.2.0"
 common_packages = {
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
     "npm:@oai404iao/pi-codex-core@4.0.1",
-    "npm:@oai404iao/pi-codex-tools@0.4.1",
+    "npm:@oai404iao/pi-codex-tools@0.4.2",
     "npm:@oai404iao/pi-subagent@1.6.1",
     "npm:@oai404iao/pi-rsi@0.1.0",
     "npm:pi-open-artifacts@0.30.0",
@@ -744,7 +744,7 @@ strictDepBuilds: true
         package = (
             "pi-subagent@1.6.1"
             if relative == "private_subagent.json.tmpl"
-            else "pi-codex-runtime@4.0.1"
+            else "pi-codex-runtime@4.0.2"
         )
         schema = "models" if relative.endswith("private_models.json.tmpl") else "config"
         schema_url = f"https://unpkg.com/@oai404iao/{package}/{schema}.schema.json"
