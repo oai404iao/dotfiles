@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+awk '!/^GOPATH=/'
+printf 'GOPATH=%s/.local/share/go\n' {{ .chezmoi.homeDir | quote }}
