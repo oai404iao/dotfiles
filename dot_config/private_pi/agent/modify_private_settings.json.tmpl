@@ -11,6 +11,10 @@ settings.update(
         "defaultProvider": "openai",
         "defaultModel": "gpt-6.3-astra",
         "defaultThinkingLevel": "medium",
+        "modelThinkingLevels": {
+            **settings.get("modelThinkingLevels", {}),
+            "openai/gpt-6.3-astra": "high",
+        },
         "defaultTools": ["+codemode"],
         "codemode": {**settings.get("codemode", {}), "mode": "on"},
         "hideThinkingBlock": True,

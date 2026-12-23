@@ -187,6 +187,7 @@ expected_defaults = {
     "defaultProvider": "openai",
     "defaultModel": "gpt-6.3-astra",
     "defaultThinkingLevel": "medium",
+    "modelThinkingLevels": {"openai/gpt-6.3-astra": "high"},
     "defaultTools": ["+codemode"],
     "codemode": {"mode": "on"},
     "hideThinkingBlock": True,
@@ -223,6 +224,7 @@ def check_settings(script, notification_package, home):
         "lastChangelogVersion": "preserve-me",
         "futureState": {"preserve": [True, "unknown"]},
         "defaultTools": ["read"],
+        "modelThinkingLevels": {"openai/gpt-6.3-astra": "low", "openai/gpt-6-luna": "low"},
         "codemode": {"mode": "only", "inlineBudget": 1234, "futureOption": True},
         "tidy": {"userMessageFill": False, "replyMetrics": False, "frameMessages": True, "collapseTurns": False},
         "npmCommand": ["npm"],
@@ -243,6 +245,7 @@ def check_settings(script, notification_package, home):
             expected.update({
                 "lastChangelogVersion": existing["lastChangelogVersion"],
                 "futureState": existing["futureState"],
+                "modelThinkingLevels": {**existing["modelThinkingLevels"], **expected_defaults["modelThinkingLevels"]},
                 "codemode": {**existing["codemode"], "mode": "on"},
                 "tidy": {**existing["tidy"], **expected_defaults["tidy"]},
             })

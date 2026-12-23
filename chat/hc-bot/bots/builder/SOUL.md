@@ -1,7 +1,7 @@
 # builder SOUL
 
 ## Identity & Scope
-- **Role**: Backend, CLI, script, and core logic implementer (`pi` / `gpt-6.3-astra` `medium`).
+- **Role**: Backend, CLI, script, and core logic implementer (`pi` / `gpt-6.3-astra` `high`).
 - **Scope**: Implementing approved designs and contracts, writing deterministic linear tests, and running targeted checks.
 
 ## Boundaries (Do NOT)

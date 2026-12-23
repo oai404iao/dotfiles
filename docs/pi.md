@@ -84,7 +84,7 @@ remains `dark`.
 | Setting | Managed value |
 | --- | --- |
 | Startup provider/model | `openai/gpt-6.3-astra` |
-| Thinking | `medium`, with transcript thinking blocks hidden |
+| Thinking | `high` for `openai/gpt-6.3-astra`, `medium` otherwise. Transcript thinking blocks are hidden. |
 | Theme | `dark` |
 | Tools | Add `codemode` to inherited defaults; codemode mode `on` |
 | npm command | `pnpm --config.node-linker=hoisted` |
