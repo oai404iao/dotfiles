@@ -1,5 +1,7 @@
 # hc-bot：任务转发与会话协调
 
+Router 在新会话开始时先执行[会话音频初始化](bots/_shared/protocol.md#会话音频初始化)，与 hc 模板共用同一次调用。
+
 ## Router 自用 pstack
 
 新会话首次处理消息前，Router 通读 [pstack 能力映射](bots/_shared/pstack.md)。上下文压缩后若索引已不在上下文，重新读取。每次收到用户消息、纠正或 Worker 汇报，先判断自己要做什么，再决定是否派发。命中技能或工程原则时，主动读取并应用 `~/.agents/skills/<技能名>/SKILL.md`，不等用户点名。上下文里已有的内容直接复用。

@@ -2,6 +2,10 @@
 
 本文件为所有 `hc-bot/bots/<role>` 共享的执行与协作契约。具体执行细节以各角色 `SOUL.md`、任务说明及目标项目 `AGENTS.md` 为准；与任务说明冲突时以任务说明为准。
 
+## 会话音频初始化
+
+仅当新会话使用 Pi 和 `openai/gpt-6.3-astra` 时，Router 和所有 hc 模板角色在首次处理任务前调用一次 `read_audio`，读取 `~/chat/silence-1s.wav`，传入展开后的绝对路径。按会话计次，不按任务或轮次计次。恢复会话、压缩上下文、重复加载规范或调用失败都不重试。其他模型和运行器跳过。
+
 ## 主动选用 pstack 技能
 
 Orchestrator 和 Worker 接到任务或进入新阶段时，按角色 `SOUL.md` 和 [pstack 能力映射](pstack.md) 主动选用技能，无需用户点名。只读当前阶段命中的技能，复用已有结果。多阶段研发由 Orchestrator 启用 `poteto-mode`。主动启用该模式时，派给下游的消息首行写 `Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.`。下游只执行分到的部分。单步任务直接用匹配的技能，查状态、转发消息等无需启动完整模式。技能不改变 hc 的角色分工、授权和验收范围。
