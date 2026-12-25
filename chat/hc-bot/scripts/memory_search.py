@@ -8,11 +8,10 @@ import re
 
 import yaml
 
+from memory_markdown import FRONT, sections
 from memory_status import CLOSED_STATUSES, LEGACY_TASKS, TASKS, task_directory
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONT = re.compile(r'\A---\n(.*?)^---[ \t]*(?:\n|$)', re.M | re.S)
-HEADING = re.compile(r'^#{1,6}\s+(.+)')
 REASONS = ('标题', '正文', '文件名', '精确别名', '任务字段', '子串')
 
 
@@ -49,22 +48,6 @@ def read(text):
     except yaml.YAMLError:
         return {}, text
     return data if isinstance(data, dict) else {}, text[front.end():]
-
-
-def sections(lines, offset):
-    start, title = 0, ''
-    fence = None
-    for i, line in enumerate(lines):
-        if fence:
-            if line.startswith(fence):
-                fence = None
-        elif line.startswith(('```', '~~~')):
-            fence = line[:3]
-        elif heading := HEADING.match(line):
-            if i > start:
-                yield offset + start, title, lines[start:i]
-            start, title = i, heading[1]
-    yield offset + start, title, lines[start:]
 
 
 def hits(path, patterns, args):

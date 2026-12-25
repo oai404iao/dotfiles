@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch a local hc role from stdin, or recover an explicitly unsent first message."""
+"""Preview memory, launch a local hc role, or recover an explicitly unsent message."""
 
 import argparse
 import datetime
@@ -10,6 +10,8 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+from memory_brief import brief, with_memory
 
 STATE = Path.home() / ".local/state/hc-bot"
 PENDING = STATE / "dispatch-pending"
@@ -72,6 +74,7 @@ def run(args, parent):
     ):
         sys.exit("Cannot match local role template to hc templates")
 
+    task = with_memory(args.role, args.cwd, task)
     options = ["--bg", "--name", args.name, "--cwd", args.cwd]
     if parent is None:
         options.append("--no-parent")
@@ -136,6 +139,10 @@ def recover(address, parent):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(required=True, dest="command")
+    preview = commands.add_parser("brief", help="show memory without launching a terminal")
+    preview.add_argument("--role", default="router")
+    preview.add_argument("--cwd", type=Path, default=Path.cwd())
+    preview.add_argument("topics", nargs="*")
     launch = commands.add_parser("run", help="read the complete task from stdin")
     launch.add_argument("--cwd", required=True, type=Path)
     launch.add_argument("--name", required=True)
@@ -149,6 +156,11 @@ def main():
         help="after authorized unlock and hc get/read confirm no delivery",
     )
     args = parser.parse_args()
+    if args.command == "brief":
+        if not re.fullmatch("[a-z0-9_-]+", args.role):
+            parser.error("expected a local role name")
+        print(brief(args.role, args.cwd, " ".join(args.topics)))
+        return 0
     parent = os.environ.get("HC_TERMINAL_ID")
     if parent is not None:
         terminal(parent)
