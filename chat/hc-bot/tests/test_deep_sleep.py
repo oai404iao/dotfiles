@@ -118,7 +118,7 @@ def test_missing_decision_new_or_self_approved(tmp_path, monkeypatch, review):
     blind = dict(READ, B1=dict(ROW, findings=[dict(refs=['B1'], change='new')]))
     replies = iter([READ, READ, blind, review])
     monkeypatch.setattr(ds, 'infer', lambda *_: (next(replies), {}))
-    with pytest.raises(ValueError, match='missing|re-propose|self-approved'):
+    with pytest.raises(ValueError, match='missing|self-approved'):
         ds.read_batch(tmp_path, ds.prepare(BLOCKS, PLAN)[0], 'v')
     assert not list(tmp_path.glob('review-*'))
 
@@ -130,3 +130,97 @@ def test_stop_prevents_further_reads(tmp_path, monkeypatch):
         ds.read_batch(tmp_path, ds.prepare(BLOCKS, PLAN)[0], 'v')
     with pytest.raises(ValueError, match='stopped round'):
         ds.execute(tmp_path, {}, BLOCKS, 'run', 'v')
+
+
+def test_weekly_issue_then_normal(tmp_path, monkeypatch, capsys):
+    prompts = []
+    replies = iter([{'issue': 'missing', 'refs': ['B1']}, *[{'B2': ROW}]*3,
+                    dict(AUDIT, blocks={'B2': 'checked'})])
+    def infer(folder, text):
+        prompts.append(text)
+        return next(replies), {}
+    monkeypatch.setattr(ds, 'infer', infer)
+    snapshot = {'locations': {'B1': ['file', 1], 'B2': ['file', 2]}}
+    ds.save(tmp_path / 'plan.json', dict(PLAN, inventory=ds.digest(snapshot)))
+    def run(action, token=None):
+        ds.execute(tmp_path, snapshot, BLOCKS, action, token, tmp_path / 'issues')
+        return capsys.readouterr().out.strip()
+    run('scan')
+    base = run('run', run('preview'))
+    ds.save(tmp_path / 'cross.json', dict(base=base, reason='done', groups=[]))
+    cross = run('cross-preview')
+    run('cross-run', cross)
+    run('check', cross)
+    assert len(prompts) == 5
+    assert all('A: keep' not in text and 'B: except' in text for text in prompts[1:])
+    assert len(list((tmp_path / 'issues').glob('*.json'))) == 1
+
+
+def test_incomplete_review_cannot_isolate(tmp_path, monkeypatch):
+    replies = iter([READ, READ, READ, {'missed': ['B1']}])
+    monkeypatch.setattr(ds, 'infer', lambda *_: (next(replies), {}))
+    with pytest.raises(ValueError, match='missing'):
+        ds.read_batch(tmp_path, ds.prepare(BLOCKS, PLAN)[0], 'v')
+    assert not list(tmp_path.glob('review-*'))
+
+
+def test_new_finding_has_safe_question_and_location(tmp_path, monkeypatch):
+    review = dict(AUDIT, missed=['B1'], blocks={'B1': 'exception:1适用于 scope 字段 private material', 'B2': 'ok'})
+    replies = iter([READ, READ, READ, review])
+    monkeypatch.setattr(ds, 'infer', lambda *_: (next(replies), {}))
+    with pytest.raises(ds.issues.Issue) as found:
+        ds.read_batch(tmp_path, ds.prepare(BLOCKS, PLAN)[0], 'v')
+    area = tmp_path / 'issues'
+    ds.issues.isolate(area, tmp_path, {'B1': ['page', 4]}, found.value)
+    notice, = area.glob('discovery-*.json')
+    assert ds.load(notice)['detail'] == {'block_line': 1, 'question': '初提遗漏了什么例外？'}
+    assert 'private material' not in notice.read_text()
+
+
+@pytest.mark.parametrize('note', ['exception:0例外', 'exception:99例外', 'exception:例外'])
+def test_invalid_discovery_line(note):
+    with pytest.raises(ValueError, match='invalid discovery location'):
+        ds.discovery(note, 'one\ntwo\nthree')
+
+
+@pytest.mark.parametrize('kind', ['conflict', 'forget'])
+def test_isolated_range_allows_only_remaining_material(tmp_path, monkeypatch, capsys, kind):
+    area = tmp_path / 'issues'
+    blocks = {'B1': 'old\nkeep'}
+    source = ['file', 1, ds.digest(blocks['B1'])]
+    ds.issues.record(area, kind, source, 'location')
+    snap = {'locations': {'B1': ['file', 1]}}
+    group = dict(GROUP, refs=['B1'])
+    plan = dict(PLAN, inventory=ds.digest(snap), groups=[group], mask={'B1': [[0, 3, '[isolated]']]})
+    ds.save(tmp_path / 'plan.json', plan)
+    prompts = []
+    replies = iter(([{'B1': ROW}]*3 + [dict(AUDIT, blocks={'B1': 'ok'})])*2)
+
+    def reader(folder, text):
+        prompts.append(text)
+        return next(replies), {}
+
+    def run(action, token=None):
+        ds.execute(tmp_path, snap, blocks, action, token, area)
+        return capsys.readouterr().out.strip()
+
+    monkeypatch.setattr(ds, 'infer', reader)
+    run('scan')
+    ds.save(tmp_path / 'plan.json', dict(plan, mask={'B1': [[0, 8, '[isolated]']]}))
+    run('preview')
+    with pytest.raises(ValueError, match='preview'):
+        run('run', 'invalid')
+    assert not (area / '.ranges').exists()
+    ds.save(tmp_path / 'plan.json', plan)
+    base = run('run', run('preview'))
+    ds.save(tmp_path / 'cross.json', dict(base=base, reason='compare', groups=[group]))
+    cross = run('cross-preview')
+    run('cross-run', cross)
+    run('check', cross)
+    assert len(prompts) == 8
+    assert all('old' not in p and 'keep' in p for p in prompts)
+    ds.save(tmp_path / 'plan.json', dict(plan, mask={'B1': [[0, 1, '[isolated]'], [1, 4, '[isolated]']]}))
+    assert run('preview')
+    ds.save(tmp_path / 'plan.json', dict(plan, mask={'B1': [[4, 8, '[isolated]']]}))
+    with pytest.raises(ValueError, match='restore'):
+        run('preview')

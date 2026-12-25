@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Dispatch scheduled memory work to dedicated local Pi Routers."""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import sleep_issues as issues
+import sleep_fanout
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = ROOT / '.local/cron.json'
+TASKS = ('sleep', 'deep-sleep')
+TZ = ZoneInfo('Asia/Singapore')
+
+
+def hc(command, *args):
+    proc = subprocess.run(['hc', command, '--json', *args], cwd=ROOT,
+                          capture_output=True, text=True, timeout=90)
+    if proc.returncode:
+        if (command == 'get' and proc.returncode == 3 and
+                json.loads(proc.stderr)['error']['kind'] == 'not_found'):
+            return None
+        raise RuntimeError(f'hc {command}: {proc.stderr.strip() or proc.returncode}')
+    result = json.loads(proc.stdout)
+    if not isinstance(result, dict):
+        raise ValueError(f'invalid hc {command} response')
+    return result
+
+
+def router_space(target):
+    try:
+        app = subprocess.run(['herdr-app', 'ls'], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        app = None
+    if app and app.returncode == 0:
+        local = [s for s in json.loads(app.stdout)['spaces'] if s['machine'] is None]
+        for space in local:
+            if target and any(p['terminal'] == target['address'] for tab in space.get('tabs', [])
+                              for p in tab['terminals']):
+                return space['id']
+        spaces = {s['id'] for s in local if s['name'] == 'hc-bot'}
+    else:
+        # A closed window leaves its local pane labels on live core terminals.
+        spaces = set()
+        for row in hc('ls')['terminals']:
+            if '/' in row['address'] or not (row.get('where') or '').startswith('hc-bot / '):
+                continue
+            owner = hc('get', row['address'])
+            if owner and owner['labels'].get('herdr.space'):
+                spaces.add(owner['labels']['herdr.space'])
+    if len(spaces) != 1:
+        raise RuntimeError('cannot identify a unique local hc-bot space')
+    return spaces.pop()
+
+
+def inspect(task, address, pending=None):
+    if not re.fullmatch(r't[a-z0-9]+', address):
+        raise ValueError('expected local terminal ID')
+    info = hc('get', address)
+    if info is None:
+        return None
+    if info['state'] == 'finished':
+        if pending and pending['task'] == task and (
+                info.get('exit_code') or info.get('signal') or (info.get('status') or {}).get('state') == 'error'):
+            issues.record(issues.AREA, 'failure', [task, pending['until'], address, 'abnormal exit'],
+                          str(STATE.with_suffix('.log')),
+                          dict(exit_code=info.get('exit_code'), signal=info.get('signal')))
+        return None
+    if (info['state'] != 'live' or info['address'] != address or
+            info['name'] != f'cron-{task}' or info['cwd'] != str(ROOT) or
+            info['parent'] is not None or info['template'] is not None or
+            info['argv'] != ['pi']):
+        raise RuntimeError(f'{address}: unexpected Router identity')
+    return info
+
+
+def status(info):
+    report = info['status'] or {}
+    if report.get('app') != 'pi':
+        return None
+    return report['state']
+
+
+def receipt_path(folder, address, turn):
+    return Path(folder) / f'.receipt-{address}-{turn}'
+
+
+def peer_pid(conn):
+    return struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+
+
+def from_router(info, pid=None):
+    pid = pid or os.getpid()
+    while pid > 1:
+        if pid == info['pid']:
+            return True
+        pid = int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+    return False
+
+
+def dispatch(data, task, now, log, continuation=None):
+    since = data.get('last_success') or data.setdefault('since', (now - timedelta(days=1)).isoformat())
+    if datetime.fromisoformat(since) >= now:
+        raise ValueError('invalid window')
+    bindings = data.setdefault('tasks', {})
+    pending = data.get('pending')
+    target = None
+    for name, address in bindings.items():
+        info = inspect(name, address, pending)
+        if info and status(info) not in ('idle', 'done'):
+            raise issues.DispatchFailure(address, status(info))
+        if name == task:
+            target = info
+    resume = (pending and pending.get('queue')
+              and (Path(pending['queue']) / 'inventory.json').exists())
+    if continuation and (not resume or not target or status(target) != 'done' or
+                         target['turn'] != pending['turn'] + 1):
+        raise ValueError('unexpected continuation turn')
+    if pending and not resume:
+        issues.record(issues.AREA, 'failure', [pending['task'], pending['until'], 'no receipt'], str(STATE.with_suffix('.log')))
+    labels = []
+    try:
+        space = router_space(target)
+        if not isinstance(space, str) or not space or '/' in space:
+            raise ValueError('invalid local space ID')
+        label = f'herdr.space={space}'
+        if not target:
+            labels = ['--label', label]
+        elif target.get('labels', {}).get('herdr.space') != space:
+            hc('label', target['address'], label)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        print(now.isoformat(), task, 'visibility degraded:', exc, file=log)
+    if not target:
+        address = hc('run', '--bg', '--no-parent', '--cwd', ROOT,
+                     '--name', f'cron-{task}', *labels, '--', 'pi')['address']
+        bindings[task] = address
+        hc('wait', '--timeout', '45', address)
+    else:
+        address = target['address']
+    info = inspect(task, address)
+    if not info or status(info) not in ('idle', 'done'):
+        raise issues.DispatchFailure(address, status(info) if info else 'finished')
+    if target and (target['turn'], status(target)) != (info['turn'], status(info)):
+        raise RuntimeError(f'{address}: changed before send')
+    token = secrets.token_hex(12)
+    if resume:
+        until, folder = pending['until'], pending['queue']
+    else:
+        until = now.isoformat()
+        base = Path.home() / '.local/state/agents/tmp'
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder = tempfile.mkdtemp(prefix='sleep.', dir=base)
+    weekly = ('增量落盘核实后按 Skill 用 scripts/deep_sleep.py 清点整库、按问题独读、先盲答再审、跨批对照并 check。'
+              '周检缺报、未核实或失败都不回执。' if task == 'deep-sleep' else '')
+    prompt = ('Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md before anything else.\n'
+              f'你是 hc-bot 专用定时 Router。按 .agents/skills/router-memory-sleep/SKILL.md '
+              f'无人值守边界执行 {task}，采集参数 --since {since} --until {until}。'
+              f'共享增量目录 {folder}，已有清单先复核停用范围和版本后接续。按 Skill 用 scripts/sleep_fanout.py --queue 自动处理普通候选及补料，全窗清齐查重后用 --review 汇总一次、仅复核汇总一次。'
+              f'本轮增量队列、周检 run 和 cross-run 均须带 --scheduled --turn {info["turn"]}。以上队列均由 hc 独立终端运行，启动后立即正常结束本轮，不等待、不另派。完成后脚本会自动换轮通知。'
+              f'{continuation or ""}'
+              '不得用单人摘要、补提或混提替代。核齐九类每块和全窗 final.json 后按页受控写入。'
+              f'{weekly}'
+              '读者脚本带 --scheduled。不问人、不等审批或原 Router。单条问题隔离到 .local/sleep-issues/ 后继续，其余材料不得漏读。'
+              '禁止显示私有材料、回执文件或完整状态。禁止删除、改规则或授权。仅全部成功后，最后一步在仓库根目录运行 '
+              f'uv run --no-project python scripts/cron.py {task} --success {receipt_path(folder, address, info["turn"])}。'
+              '执行故障记入问题区，未完成不回执。')
+    # hc 0.1.23 has no --if done. Recheck above and never retry a send.
+    guard = ['--if', 'idle'] if status(info) == 'idle' else []
+    if not resume:
+        data.pop('pending', None)
+    receipt = hc('send', *guard, address, prompt)
+    if (receipt.get('started') is not True or receipt['turn'] != info['turn'] or
+            receipt.get('status') != status(info)):
+        raise RuntimeError(f'{address}: unconfirmed start {receipt}')
+    data['pending'] = dict(task=task, token=token, until=until, turn=info['turn'], queue=folder)
+    with receipt_path(folder, address, info['turn']).open('x') as out:
+        json.dump(dict(since=since, **data['pending']), out)
+    return f'{address} started {since} .. {until}'
+
+
+def success(data, task, path):
+    pending = data.get('pending', {})
+    address = data['tasks'][task]
+    if (pending['task'] != task or Path(path) != receipt_path(pending['queue'], address, pending['turn']) or
+            os.getenv('HC_TERMINAL_ID') != address):
+        raise ValueError('invalid success receipt')
+    info = inspect(task, address)
+    if (not info or status(info) != 'working' or info['turn'] != pending['turn']
+            or not from_router(info)):
+        raise ValueError('not the dispatched turn')
+    window = (data.get('last_success') or data['since'], pending['until'])
+    if json.loads(Path(path).read_text()) != dict(since=window[0], **pending):
+        raise ValueError('stale success receipt')
+    folder = Path(pending['queue']).resolve()
+    with (folder / 'verify.log').open('a') as log, redirect_stdout(log):
+        if not sleep_fanout.queue(folder, issues.AREA, review=True, verify=window):
+            return None
+    data['last_success'] = pending['until']
+    del data['pending']
+    return f'{address} success through {pending["until"]}'
+
+
+def save(data):
+    tmp = STATE.with_suffix('.new')
+    tmp.write_text(json.dumps(data, indent=2) + '\n')
+    tmp.replace(STATE)
+
+
+def claim(lock):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def scheduled(folder, review, turn, weekly=None):
+    sleep_fanout.private(folder)
+    with STATE.with_suffix('.queue').open('a') as lease:
+        with STATE.with_suffix('.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = json.loads(STATE.read_text())
+            pending = data['pending']
+            task = pending['task']
+            address = data['tasks'][task]
+            info = inspect(task, address)
+            queue = Path(pending['queue'])
+            inventory = sleep_fanout.load(queue / 'inventory.json')
+            if (address != os.getenv('HC_TERMINAL_ID') or not info or status(info) != 'working'
+                    or turn != info['turn'] or turn != pending['turn'] or not from_router(info)
+                    or (task != 'deep-sleep' if weekly else folder != queue)
+                    or inventory['since'] != (data.get('last_success') or data['since'])
+                    or inventory['until'] != pending['until']):
+                raise ValueError('not the dispatched queue')
+            if not claim(lease):
+                print('scheduled queue already active')
+                return
+            phase = weekly[0] if weekly else 'review' if review else 'extract'
+            space = router_space(info)
+            name = f'{address}-{phase}-{turn}'
+            with socket.socket(socket.AF_UNIX) as server:
+                endpoint = 'hc-queue-' + secrets.token_hex(12)
+                server.bind(chr(0) + endpoint)
+                server.listen(1)
+                server.settimeout(20)
+                worker = hc('run', '--bg', '--no-parent', '--cwd', ROOT, '--name', name,
+                            '--label', f'herdr.space={space}', '--', sys.executable, '-u',
+                            'scripts/cron.py', '--worker', endpoint)['address']
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(10)
+                    if conn.recv(128).decode() != worker or peer_pid(conn) != hc('get', worker)['pid']:
+                        raise ValueError('unexpected queue terminal')
+                    job = json.dumps([str(folder), phase, weekly]).encode()
+                    socket.send_fds(conn, [job], [lease.fileno()])
+                    conn.shutdown(socket.SHUT_WR)
+                    if conn.recv(1) != b'1':
+                        raise RuntimeError('queue not ready')
+            print('scheduled queue started:', worker, phase, turn)
+
+
+def worker(endpoint):
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.connect(chr(0) + endpoint)
+        conn.settimeout(15)
+        conn.sendall(os.environ['HC_TERMINAL_ID'].encode())
+        payload, fds, _, _ = socket.recv_fds(conn, 8192, 1)
+        folder, phase, weekly = json.loads(payload + conn.makefile('rb').read())
+        folder = Path(folder)
+        data = json.loads(STATE.read_text())
+        pending = data['pending']
+        task = pending['task']
+        address = data['tasks'][task]
+        info = inspect(task, address)
+        if not info or not from_router(info, peer_pid(conn)):
+            raise ValueError('not the queue launcher')
+        path = folder / f'{phase}-{pending["turn"]}.log'
+        log = path.open('a', buffering=1)
+        conn.sendall(b'1')
+    with os.fdopen(fds[0], 'a') as lease, log, issues.failures(phase, folder, issues.AREA):
+        print(task, phase, 'turn', pending['turn'], 'pid', os.getpid())
+        review = phase == 'review'
+        with redirect_stdout(log):
+            try:
+                if weekly:
+                    import deep_sleep
+                    deep_sleep.run(folder, *weekly, issues.AREA)
+                    code = 0
+                else:
+                    code = 0 if sleep_fanout.queue(folder, issues.AREA, review) else 4
+            except SystemExit as exc:
+                if exc.code not in (1, 3):
+                    raise
+                code = exc.code
+            except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                issues.failure(issues.AREA, phase, str(folder), exc)
+                code = 1
+            print('queue exit', code)
+        print('queue exit', code, 'waiting for Router')
+        while True:
+            info = inspect(task, address)
+            if not info or status(info) != 'working' or info['turn'] != pending['turn']:
+                break
+            time.sleep(1)
+        with STATE.with_suffix('.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if json.loads(STATE.read_text()) != data:
+                raise ValueError('stale continuation')
+            if code in (1, 3):
+                next_step = '先处理故障或范围变化，不消费失败或失效结果'
+            elif weekly:
+                next_step = f'周检目录 {folder}，核对阶段日志和结果，继续周检后续步骤'
+            elif code == 4:
+                next_step = '核对待分配、报告清单、初提和查重缺口，补齐后继续，未清不做全窗汇总、不回执'
+            elif review:
+                next_step = '核实全窗 final.json 和落盘条件，不重复复核'
+            else:
+                next_step = '核齐九类初提，对各批查重、写 records.json 后启动全窗 --review'
+            note = f'自动接续 {phase}，退出码 {code}，日志 {path}。按 Skill 处理退出码，{next_step}，勿原样重跑。'
+            now = datetime.now(TZ).replace(microsecond=0)
+            result = dispatch(data, task, now, log, note)
+            save(data)
+            lease.close()
+            print(now.isoformat(), result, 'turn', data['pending']['turn'], file=log)
+            print('continued', address, 'turn', data['pending']['turn'])
+            return code
+
+
+def main():
+    os.umask(0o077)
+    if sys.argv[1:2] == ['--worker']:
+        try:
+            return worker(sys.argv[2])
+        except Exception as exc:
+            print('queue failed:', type(exc).__name__)
+            return 1
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('task', choices=TASKS)
+    parser.add_argument('--success')
+    args = parser.parse_args()
+    STATE.parent.mkdir(mode=0o700, exist_ok=True)
+    now = datetime.now(TZ).replace(microsecond=0)
+    with STATE.with_suffix('.lock').open('a') as lock, STATE.with_suffix('.log').open('a') as log:
+        try:
+            if not args.success and not claim(lock):
+                return 4
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = json.loads(STATE.read_text()) if STATE.exists() else {}
+            with STATE.with_suffix('.queue').open('a') as lease:
+                if not claim(lease):
+                    print(now.isoformat(), args.task, 'queue active', file=log)
+                    return 4
+            try:
+                if args.success:
+                    result = success(data, args.task, args.success)
+                    if result is None:
+                        print(now.isoformat(), args.task, 'queue pending', file=log)
+                        return 4
+                else:
+                    result = dispatch(data, args.task, now, log)
+            finally:
+                save(data)
+        except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            issues.failure(issues.AREA, args.task, now.isoformat(), exc)
+            print(now.isoformat(), args.task, 'skip', type(exc).__name__, file=log)
+            return 1
+        print(now.isoformat(), args.task, result, file=log)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
