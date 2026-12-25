@@ -188,6 +188,7 @@ expected_defaults = {
     "defaultModel": "gpt-6.3-astra",
     "defaultThinkingLevel": "medium",
     "modelThinkingLevels": {"openai/gpt-6.3-astra": "high"},
+    "steeringMode": "all",
     "defaultTools": ["+codemode"],
     "codemode": {"mode": "on"},
     "hideThinkingBlock": True,
