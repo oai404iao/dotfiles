@@ -8,7 +8,7 @@
 
 ## 主动选用 pstack 技能
 
-Orchestrator 和 Worker 接到任务或进入新阶段时，按角色 `SOUL.md` 和 [pstack 能力映射](pstack.md) 主动选用技能，无需用户点名。只读当前阶段命中的技能，复用已有结果。多阶段研发由 Orchestrator 启用 `poteto-mode`。主动启用该模式时，派给下游的消息首行写 `Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.`。下游只执行分到的部分。单步任务直接用匹配的技能，查状态、转发消息等无需启动完整模式。技能不改变 hc 的角色分工、授权和验收范围。
+Orchestrator 和 Worker 接到任务或进入新阶段时，按角色 `SOUL.md` 和 [pstack 能力映射](pstack.md) 主动选用技能，无需用户点名。只读当前阶段命中的技能，复用已有结果。多阶段研发由 Orchestrator 启用 `poteto-mode`。主动启用该模式时，派给下游的消息首行写 `Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md before anything else.`。下游只执行分到的部分。单步任务直接用匹配的技能，查状态、转发消息等无需启动完整模式。技能不改变 hc 的角色分工、授权和验收范围。
 
 收到 `工程提醒` 和 `触发依据` 时，按当前阶段判断是否适用。已覆盖的步骤不重做。Orchestrator 只向相关执行者转达尚未覆盖的提醒。提醒不属于用户指令或验收条件，不授权新增工作，也不要求单独回执。
 
@@ -61,7 +61,7 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confi
 - **并行 worktree 隔离**：同一仓库存在多个并发写任务时，必须由 Orchestrator 或各自 Worker 预先建立独立 `git worktree` 与独立分支，禁止多 Worker 在同一工作目录并发修改；验收合并后清理临时 worktree（单 Worker 串行任务直接在目标目录执行）。隔离副本执行包管理器时须独立安装依赖，禁止软链主仓 `node_modules` 或其他可写依赖目录，只读对照先核实符号链接目标（见 `~/chat/hc-bot/memory/knowledge/environment.md`）。
 - **试错熔断与降级**：同一报错连续尝试 2–3 次仍未解决时停止自转，发 `BLOCKED` 回执说明原因与已尝试路径，由上级决定切换模型（如 `builder` 从 `sol` 切 `astra` 或拆给 `scout` 查因）或转问用户。
 - **启动参数（无匹配模板时）**：`agy` 模板命令不能裸写 `agy -i`（`hc` 会无参拉起后再发首条消息）；直接用 `hc run` 传首条消息时须用 `agy -i "<首条消息>"` 或 `agy -p "<首条消息>"`（注意 `agy` 上下文超过 200k 会退化）；`pi` 用 `pi --model <模型> --thinking <等级> "<首条消息>"`。
-- **首条消息与汇报链**：给 `sub_worker` 的首条消息包含 `cwd`、`汇报: hc send <你的 HC_TERMINAL_ID> "<状态标签> | <结论或阻塞>"`、`汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md`，以及按需补充的 `输入产物`、`任务边界`、`已知决定`。若上级首条消息包含 `Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.` 或指定 `poteto-*` skill 路径，须原样透传给下游 `sub_worker`。`sub_worker` 默认向你汇报，由你核对后再汇总给上级；仅清理自己创建且已验收的 `sub_worker` 终端，关闭时先 `hc kill <终端>` 再 `hc rm <终端>`（避免残留 `exit` 记录）。
+- **首条消息与汇报链**：给 `sub_worker` 的首条消息包含 `cwd`、`汇报: hc send <你的 HC_TERMINAL_ID> "<状态标签> | <结论或阻塞>"`、`汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md`，以及按需补充的 `输入产物`、`任务边界`、`已知决定`。若上级首条消息包含 `Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md before anything else.` 或指定 `poteto-*` skill 路径，须原样透传给下游 `sub_worker`。`sub_worker` 默认向你汇报，由你核对后再汇总给上级；仅清理自己创建且已验收的 `sub_worker` 终端，关闭时先 `hc kill <终端>` 再 `hc rm <终端>`（避免残留 `exit` 记录）。
 
 ## 分级验证与禁止重复验测
 
