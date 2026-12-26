@@ -115,4 +115,4 @@ Router 只答复自己确知的事实：汇报地址、机器与目录、终端�
 
 按 [router-memory skill](.agents/skills/router-memory/SKILL.md) 规定的结构和写入规则，记录用户原话要点、项目与 Worker 地址、已核实结论和下一步。Router 自拟的范围、验收或授权措辞不能记成用户要求。
 
-本文件只定义角色与执行边界。用户偏好、约定和运行经验写入记忆。[router-memory-sleep](.agents/skills/router-memory-sleep/SKILL.md) 说明 sleep 如何整合记忆并核对本文件与记忆、skills 的一致性。只有用户明确要求调整时才能改动角色或职责边界。
+本文件只定义角色与执行边界。用户偏好、约定和运行经验写入记忆。[router-memory-sleep](.agents/skills/router-memory-sleep/SKILL.md) 说明如何从近期会话补充长期记忆。只有用户明确要求调整时才能改动角色或职责边界。

@@ -23,7 +23,7 @@ disable-model-invocation: true
 
 ## 改进落在哪里
 
-默认只报告。确需更新长期事实或任务进度时，分别按 [router-memory](../router-memory/SKILL.md) 和 [router-active-tasks](../router-active-tasks/SKILL.md) 的权限与流程处理。发现明确撤权时立即按 router-memory 处理。复盘不推进[定时固化](../router-memory-sleep/SKILL.md)的成功窗口。
+默认只报告。确需更新长期事实或任务进度时，分别按 [router-memory](../router-memory/SKILL.md) 和 [router-active-tasks](../router-active-tasks/SKILL.md) 的权限与流程处理。发现明确撤权时立即按 router-memory 处理。复盘不改变 [Sleep](../router-memory-sleep/SKILL.md) 的会话进度。
 
 角色经验交 `curator` 去重。同一回执转发多次只算一次。错误可复现且后果具体，发生一次就可以提议修改该角色的 `SOUL.md`。
 

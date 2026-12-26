@@ -197,3 +197,13 @@ def test_manual_journal(tmp_path, topic):
     with pytest.raises(ValueError, match='private reports'):
         write_journal(tmp_path, path, version, entry + '\n## 旧格式\n出处：S21\n'.encode())
     assert write_journal(tmp_path, path, version, entry + '\n## 纠正\n选择乙\n'.encode())
+
+
+def test_night_stops_if_forget_request_arrives_before_write(tmp_path, topic):
+    version, original = read_version(tmp_path, topic, 'night')
+    issues = tmp_path / '.local/sleep-issues'
+    issues.mkdir()
+    (issues / 'forget-1.json').touch()
+    with pytest.raises(ValueError, match='暂停'):
+        write_topic(tmp_path, topic, version, NEW, night=True)
+    assert topic.read_bytes() == original

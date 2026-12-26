@@ -98,11 +98,12 @@ def paired_answers(request, obj, ts, line, seq):
         if any(common.AUTOMATED.match(v.strip()) or common.RECEIPT_PREFIX.match(v.strip()) for v in parts):
             return []
         redacted = any(common.SENSITIVE.search(v) for v in parts)
+        hold = common.privacy_hold('\n'.join([*(selected or []), answer or '', notes, global_note]))
         body = dict(question=q["question"], options=labels, selected=selected, answer=answer,
                     notes=notes, globalNote=global_note)
         events.append(dict(seq=seq, line=line, ts=ts.isoformat(), role="toolResult", tool_name=QUESTION_TOOL,
                            question_line=question_line, question_index=index, kind=kind, identity="unverified",
-                           redacted=redacted, content="" if redacted else json.dumps(body, ensure_ascii=False)))
+                           hold=hold, redacted=redacted, content="" if redacted else json.dumps(body, ensure_ascii=False)))
     return events
 
 

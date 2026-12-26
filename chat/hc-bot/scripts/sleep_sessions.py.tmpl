@@ -1,0 +1,180 @@
+"""Collect changed hc sessions, keeping event positions separate from task hints."""
+
+from collections import defaultdict
+from contextlib import redirect_stderr
+from datetime import datetime, timedelta
+import io
+import json
+import re
+import sys
+
+from memory_markdown import ROOT
+
+sys.path.insert(0, str(ROOT / '.agents/skills/router-retro/scripts'))
+import collect_sessions as retro
+from collect_sessions import agy_history, common, pi_history
+
+QUIET = timedelta(minutes=10)
+SECRET = re.compile(common.SENSITIVE.pattern + r'|://[^/\s:]+:[^/\s]+@|'
+    r'(?:token|password|secret|api[_-]?key|密码|密钥|口令|回执码)["\']?\s*(?:是|为|\s)|'
+    r'\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{12,}', re.I)
+
+
+def registry():
+    sessions = {}
+    if not retro.SESSION_INDEX_PATH.exists():
+        return sessions
+    for line in retro.SESSION_INDEX_PATH.read_text().splitlines():
+        rec = json.loads(line)
+        harness = rec.get('harness', 'pi')
+        if harness in ('pi', 'agy') and re.fullmatch(r't[a-z0-9]+', rec['terminal']):
+            sessions[harness + ':' + rec['session_id']] = rec
+    return sessions
+
+
+def locations():
+    files = {}
+    if not pi_history.PI_SESSIONS_DIR.is_dir() and not agy_history.AGY_CONV_DIR.is_dir():
+        raise FileNotFoundError('no session sources')
+    for path in pi_history.iter_pi_files(False):
+        files['pi:' + path.stem.split('_', 1)[-1]] = path
+    for path in agy_history.AGY_CONV_DIR.glob('*.db'):
+        files['agy:' + path.stem] = path
+    return files
+
+
+def stamp(path):
+    paths = [path]
+    if path.suffix == '.db' and (wal := Path(str(path) + '-wal')).exists():
+        paths.append(wal)
+    return [p.stat().st_mtime_ns for p in paths]
+
+
+class Tasks:
+    def __init__(self, memory, sessions, now):
+        self.work = defaultdict(set)
+        self.parents = {}
+        self.pages = {path.stem: page for path, page in memory.tasks.items()}
+        for path, page in memory.tasks.items():
+            for worker in page.meta.get('workers') or []:
+                self.work[worker].add(path.stem)
+        for rec in [*retro.read_index(retro.SESSION_INDEX_PATH.with_name('dispatch-index.jsonl'),
+                                      'terminal', now).values(), *sessions.values()]:
+            if rec.get('parent'):
+                self.parents[rec['terminal']] = rec['parent']
+
+    def lookup(self, terminal, text):
+        ids = set(re.findall(r'\btask-[0-9a-f]{32}\b', text))
+        seen = set()
+        while not ids and terminal and terminal not in seen:
+            seen.add(terminal)
+            ids = self.work.get(terminal)
+            terminal = self.parents.get(terminal)
+        return next(iter(ids)) if ids and len(ids) == 1 else None
+
+    def link_reports(self, events):
+        reports = defaultdict(list)
+        for source, _ in events:
+            page = self.pages.get(source['task'])
+            if (source['kind'] == 'report' and page and source['terminal'] and page.meta.get('router') == source['terminal']
+                    and source['sender'] in (page.meta.get('workers') or [])):
+                reports[source['task']].append(source)
+        if not reports:
+            return
+        for source, text in events:
+            if source['kind'] != 'input' or source['task']:
+                continue
+            matches = [task for task, page in self.pages.items() if page.meta.get('router') == source['terminal']
+                       and page.title and page.title in text]
+            if len(matches) == 1 and matches[0] in reports:
+                source['reports'] = reports[matches[0]]
+
+
+def inputs(row):
+    pos = 'line' if row['source'] == 'pi' else 'seq'
+    grouped = defaultdict(list)
+    for answer in row.get('_answers', []):
+        grouped[answer[pos]].append(answer)
+    for ev in row['events']:
+        if ev['role'] not in ('user', 'toolResult'):
+            continue
+        n = ev[pos]
+        if n in grouped:
+            answers = grouped[n]
+            hold = next((a['hold'] for a in answers if a['hold']), None)
+            body = [json.loads(a['content']) for a in answers if not a['redacted']]
+            if hold or len(body) == len(answers):
+                text = '' if hold else json.dumps(body, ensure_ascii=False)
+                yield n, 'answer', text, ev['ts'], None, answers[0]['question_line'], hold
+        if ev['role'] != 'user':
+            continue
+        text = ev['content'].strip()
+        while match := common.RECEIPT_PREFIX.match(text):
+            message = match[0]
+            sender = common.HC_FROM.match(message)
+            if sender and common.STATUS.match(message, sender.end()):
+                yield n, 'report', message, ev['ts'], sender[1], None, None
+            text = text[match.end():].strip()
+        if (text and not common.AUTOMATED.match(text)
+                and not text.startswith('Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md')):
+            kind = 'note' if text != ev['content'].strip() else 'input'
+            yield n, kind, text, ev['ts'], None, None, common.privacy_hold(text)
+
+
+def collect(state, memory, now, live, excluded):
+    start = datetime.fromisoformat(state['since'])
+    sessions, files = registry(), locations()
+    tasks = Tasks(memory, sessions, now)
+    latest = {r['terminal']: key for key, r in sorted(sessions.items(), key=lambda x: x[1].get('ts', ''))}
+    changed, waiting, failed, holds = {}, set(), set(), []
+    for key in dict.fromkeys([*sessions, *files]):
+        meta = sessions.get(key, {})
+        old = state['sessions'].get(key, {})
+        terminal = meta.get('terminal')
+        if meta.get('name') in ('cron-sleep', 'cron-deep-sleep', 'sleep'):
+            continue
+        try:
+            path = files.get(key)
+            if path is None:
+                if not old and (not meta.get('ts') or datetime.fromisoformat(meta['ts']) >= start):
+                    raise FileNotFoundError(key)
+                continue
+            version = stamp(path)
+            if old.get('stamp') == version or max(version) < start.timestamp() * 1e9:
+                continue
+            parse = pi_history.parse_pi_file if key.startswith('pi:') else agy_history.parse_agy_db
+            with redirect_stderr(io.StringIO()) as errors:
+                row = parse(path, now.tzinfo, collect_events=True, window=(start, now))
+            if errors.getvalue() or not row or row['id'] != key.split(':', 1)[1] or stamp(path) != version:
+                raise ValueError('incomplete session')
+            if row['is_subagent']:
+                continue
+            end = row['_last_dt']
+            events = []
+            for n, kind, text, ts, sender, question, hold in inputs(row):
+                if n <= old.get('pos', -1) or (key, n) in excluded or (row['id'], n) in excluded:
+                    continue
+                source = dict(session=key, pos=n, time=ts, kind=kind, terminal=terminal,
+                              parent=meta.get('parent'), role=meta.get('role'), sender=sender,
+                              task=tasks.lookup(sender or terminal, '' if kind == 'answer' else text), question=question)
+                if source['task'] in memory.excluded_tasks:
+                    continue
+                if hold:
+                    holds.append((hold, source))
+                    continue
+                if kind == 'report' or not SECRET.search(text):
+                    events.append((source, text))
+            if (max(version) >= now.timestamp() * 1e9 or (end and now - end < QUIET)
+                    or (latest.get(terminal) == key and terminal in live)):
+                waiting.add(key)
+                waiting.update(s['task'] for s, _ in events if s['task'])
+                continue
+            tasks.link_reports(events)
+            changed[key] = (version, events)
+        except (ValueError, KeyError, TypeError, OSError, OverflowError) as exc:
+            print('unread', key, type(exc).__name__)
+            failed.add(key)
+    for key in failed:
+        if task := tasks.lookup(sessions.get(key, {}).get('terminal'), ''):
+            waiting.add(task)
+    return changed, waiting, failed, holds

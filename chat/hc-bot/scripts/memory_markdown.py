@@ -110,31 +110,34 @@ def worker_topic(path):
 
 
 class Memory:
-    def __init__(self):
+    def __init__(self, root=None):
+        self.root = root or ROOT
         self.excluded_tasks = set()
         self.withdrawals = {}
+        self.withdrawn_sources = set()
         self.tasks = {}
         self.paused = True
         try:
-            issues = ROOT / '.local/sleep-issues'
+            issues = self.root / '.local/sleep-issues'
             if issues.resolve() != issues or (issues.exists() and any(
                 p.name.startswith(('forget-', 'withdrawal-')) and p.suffix == '.json'
                 for p in issues.iterdir()
             )):
                 return
-            tasks = task_directory(ROOT)
+            tasks = task_directory(self.root)
             if tasks.resolve() != tasks:
                 return
             for file in tasks.iterdir() if tasks.exists() else ():
                 if file.suffix != '.md' or file.is_symlink():
                     continue
-                path = file.relative_to(ROOT)
+                path = file.relative_to(self.root)
                 text = file.read_text(encoding='utf-8')
                 page = parse(path, text)
                 if not page.title.startswith('撤回待处理'):
                     self.tasks[path] = page
                     continue
                 self.withdrawals[file.name] = sha256(text.encode()).hexdigest()
+                self.withdrawn_sources.add(str(page.meta.get('source', '')))
                 target = re.search(r'^待处理原文位置：(.+)$', text, re.M)
                 if target:
                     location = Path(target[1].strip())
@@ -154,7 +157,7 @@ class Memory:
                 return None
             page = self.tasks[path]
         else:
-            file = ROOT / path
+            file = self.root / path
             try:
                 if file.resolve() != file or not file.is_file():
                     return None

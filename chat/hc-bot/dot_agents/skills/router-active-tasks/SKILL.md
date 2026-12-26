@@ -69,7 +69,7 @@ $TASKS delete task-<编码> --expect <sha256>
 
 清理时只列出本 Router 已验收的任务，不自动删文件或停终端。保留待决定、待联调、待验收的任务，以及登记撤权或待决事项的 `blocked` 记录。
 
-夜间定时整理只在有明确收尾证据时补记状态。在办任务仍由原负责人处理，详见 [router-memory](../router-memory/SKILL.md)。
+任务收尾由原负责人处理，Sleep 不代为更新。
 
 ## 测试
 

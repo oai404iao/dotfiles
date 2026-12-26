@@ -1,6 +1,6 @@
 ---
 name: router-memory
-description: 检索和更新本工作区 hc-bot Router 的长期记忆与本机历史 Journal，管理结构和元数据。记录偏好、机器与服务、项目、研究或维护信息，收到用户纠正，或用户要求“更新记忆”时使用。活跃任务用 router-active-tasks，sleep 与 deep-sleep 整合用 router-memory-sleep。业务项目的实现知识留在项目中。
+description: 检索和更新本工作区 hc-bot Router 的长期记忆与本机历史 Journal，管理结构和元数据。记录偏好、机器与服务、项目、研究或维护信息，收到用户纠正，或用户要求“更新记忆”时使用。活跃任务用 router-active-tasks，批量整理会话用 router-memory-sleep。业务项目的实现知识留在项目中。
 ---
 
 # Router 长期记忆
@@ -103,7 +103,7 @@ Journal 只在本机使用，目录权限 0700，文件权限 0600，不提交�
 3. 分开核实用户决定和实际生效情况。短答回查选项。交互问答按[采集说明](../router-retro/references/collection.md)核对原题、答复、附言和后续改口。一次选择只管本次，长期决定也只适用于指定范围。助手解释和 Router 自拟要求都不算用户决定。业务状态由对应 Worker 核实。DONE 不证明验收、上线或授权。
 4. 用 `search.sh --all 旧称 新称` 查主记录和已结束任务。按对象、环境和判断查重，不按报告链接或终端号。执行、复审和汇总重复提到的同一事实只记一次。逐条判定后，把同页改动合写。进度、待决事项和未解决的分歧留在任务里，必要时标 `[待核实：属性]`。明确纠正优先于旧摘要。只有当前动作依赖未明权限时才问用户。
 
-简单明确的单条由 Router 在既有权限内处理。常用偏好归 `user/preferences.md`。跨主题或有争议的内容交独立复核。Pi 用 `agent_type: "memory-curator"`、`fork_turns: "none"`，agy 派 `curator`。每页只由一方写。
+简单明确的单条由 Router 在既有权限内处理。常用偏好归 `user/preferences.md`。手动更新时，跨主题或有争议的内容交独立复核。Pi 用 `agent_type: "memory-curator"`、`fork_turns: "none"`，agy 派 `curator`。每页只由一方写。
 
 手动操作可按本次许可原位纠正，保留历史证据原件。涉及删除、迁移、全局规则或正式授权变更时，只列差异、理由和出处。
 
@@ -156,11 +156,11 @@ mw "$path" --mode "$mode" --expect "$version" < "$candidate" || exit 1
 
 手动 Git 操作限于当次授权，不得夹带原有暂存内容。夜间禁止暂存、提交或推送。
 
-任务只用 [tasks.sh](../router-active-tasks/scripts/tasks.sh) 管理。按稳定 ID 核对负责人和内容，以任务记录为准，不靠 Git 判断。根据先前读到的任务执行 `update`、`status` 或获准的 `delete` 时，带上 `--expect` 和原文件 SHA256。夜间只凭确定的收尾证据补记状态，在办任务仍由原负责人处理。
+任务只用 [tasks.sh](../router-active-tasks/scripts/tasks.sh) 管理。按稳定 ID 核对负责人和内容，以任务记录为准，不靠 Git 判断。根据先前读到的任务执行 `update`、`status` 或获准的 `delete` 时，带上 `--expect` 和原文件 SHA256。任务收尾由原负责人处理，Sleep 不代为更新。
 
 ### 私有草案
 
-两个定时任务共用 `.local/memory-drafts.md`。按上面的读写步骤使用 `mode=drafts` 和该固定路径。清单仅本人读写，权限 0600，Git 忽略且未跟踪。清单正文不得进入事实检索、命令参数、日志或报告正文。白天 `search.sh --all` 找不到项目时，可用清单回查来源，不能凭草案行动。
+Sleep 使用 `.local/memory-drafts.md`。按上面的读写步骤使用 `mode=drafts` 和该固定路径。清单仅本人读写，权限 0600，Git 忽略且未跟踪。清单正文不得进入事实检索、命令参数、日志或报告正文。白天 `search.sh --all` 找不到项目时，可用清单回查来源，不能凭草案行动。
 
 只保留已核实但暂不能写的目标、拟写句、原始出处和卡点。排除重复内容、进度和猜测。遇到忘记或撤权要求，立即按上文处理，清单中的相关内容也立即停用，不排队。
 

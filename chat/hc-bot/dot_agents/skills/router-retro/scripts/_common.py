@@ -316,6 +316,16 @@ SENSITIVE = re.compile(
     r"--success\b|\bbearer\s+|-----BEGIN .*PRIVATE KEY|"
     r"(?:token|password|secret|api[_-]?key|authorization|密码|密钥|口令)[\"']?\s*[:=：]", re.I,
 )
+FORGET = re.compile(r'(?<!不要)(?<!别)忘(?:掉|记)(?!范围|记录|请求|机制)|不要再记|别再记|\bforget\s+', re.I)
+REVOKE = re.compile(r'撤权(?!和|、|记录|范围|检查)|撤回|撤销|取消授权|不再授权|不再允许|\b(?:revoke|withdraw)\s+', re.I)
+
+
+def privacy_hold(text):
+    if FORGET.search(text):
+        return 'forget'
+    if REVOKE.search(text):
+        return 'withdrawal'
+    return None
 
 
 def input_candidates(events):

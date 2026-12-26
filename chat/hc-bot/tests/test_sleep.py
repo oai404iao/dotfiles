@@ -1,0 +1,277 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import memory_markdown
+import sleep
+import sleep_issues
+from sleep_sessions import retro
+
+START = '2026-01-01T00:00:00Z'
+TASK = 'task-' + 'a' * 32
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setattr(memory_markdown, 'ROOT', tmp_path)
+    local = tmp_path / '.local'
+    local.mkdir()
+    monkeypatch.setattr(sleep, 'ROOT', tmp_path)
+    monkeypatch.setattr(sleep, 'LOCAL', local)
+    monkeypatch.setattr(sleep, 'STATE', local / 'sleep.json')
+    monkeypatch.setattr(sleep_issues, 'AREA', local / 'sleep-issues')
+    monkeypatch.setattr(retro.pi_history, 'PI_SESSIONS_DIR', tmp_path / 'pi')
+    monkeypatch.setattr(retro.agy_history, 'AGY_CONV_DIR', tmp_path / 'agy')
+    monkeypatch.setattr(retro, 'SESSION_INDEX_PATH', tmp_path / 'session-index.jsonl')
+    (tmp_path / 'pi').mkdir()
+    (local / 'cron.json').write_text(json.dumps(dict(last_success=START, pending={'until': '2026-01-10T00:00Z'})))
+
+
+def message(body, ts='2026-01-02T12:00:00Z'):
+    return dict(type='message', timestamp=ts, message=dict(role='user', content=body))
+
+
+def session(name, terminal, *events, parent='', role='', ts=START):
+    with retro.SESSION_INDEX_PATH.open('a') as index:
+        print(json.dumps(dict(ts=ts, session_id=name, terminal=terminal, parent=parent,
+                              harness='pi', role=role)), file=index)
+    path = retro.pi_history.PI_SESSIONS_DIR / f'{name}.jsonl'
+    path.write_text('\n'.join(map(json.dumps, [dict(type='session', id=name), *events])) + '\n')
+    return path
+
+
+def execute(*answers, busy=()):
+    prompts = []
+    replies = iter(answers)
+
+    def model(text, *, router=False):
+        prompts.append(json.loads(text.splitlines()[-1]))
+        return next(replies)
+
+    code = sleep.run(datetime.now(timezone.utc), set(busy), model)
+    return code, prompts
+
+
+def state():
+    return json.loads(sleep.STATE.read_text())
+
+
+def test_new_session_and_parallel_router_do_not_share_progress():
+    session('first', 't1', message('before', '2025-12-31T23:59:00Z'), message('only this time'))
+    session('new', 't1', message('new topic'), ts='2026-01-02T11:59:00Z')
+    session('parallel', 't2', message('parallel topic'))
+    code, prompts = execute({'S1': [], 'S2': [{'refs': ['missing']}]}, busy=['t1'])
+    assert code == 1
+    assert prompts == [dict(S1={'E1': ['input', 'only this time']}, S2={'E1': ['input', 'parallel topic']})]
+    assert list(state()['sessions']) == ['pi:first']
+    assert state()['since'] == START
+    code, prompts = execute({'S1': [], 'S2': []})
+    assert code == 0
+    assert prompts[0]['S1']['E1'][1] == 'new topic'
+    assert prompts[0]['S2']['E1'][1] == 'parallel topic'
+    assert execute() == (0, [])
+
+
+def questionnaire(question, label, note=''):
+    q = dict(question=question, options=[dict(label=label), dict(label='当地')])
+    call = dict(type='toolCall', name='ask_user_question', id='call', arguments=dict(questions=[q]))
+    request = dict(type='message', id='request', timestamp='2025-12-31T23:55:00Z',
+                   message=dict(role='assistant', content=[call]))
+    selected = dict(questionIndex=0, question=q['question'], kind='option', answer='当地')
+    answer = dict(type='message', timestamp=START, parentId='request', message=dict(
+        role='toolResult', toolName='ask_user_question', toolCallId='call', isError=False,
+        details=dict(cancelled=False, answers=[selected], globalNote=note)))
+    return request, answer
+
+
+def test_worker_input_and_structured_answer_survive_without_forwarded_dispatch():
+    session('worker', 't2', *questionnaire('选时区？', '撤回授权'), message('<hc from="t1">转发</hc>'), message('密码=hidden'),
+            message('<hc from="t3">DONE | 仅报告</hc>\n仅限室外'), message('直接纠正'), role='builder', parent='t1')
+    code, (prompt,) = execute({'S1': []})
+    assert code == 0
+    assert json.loads(prompt['S1']['E1'][1])[0]['answer'] == '当地'
+    assert list(prompt['S1'].values())[1:] == [['note', '仅限室外'], ['input', '直接纠正']]
+
+
+def test_redacted_question_keeps_forget_signal_but_no_body():
+    session('a', 't1', message('昵称小蓝', START), *questionnaire('密码：选择', 'UTC', '请忘记上一条称呼'))
+    with pytest.raises(PermissionError):
+        execute()
+    issue, = sleep_issues.AREA.glob('forget-*.json')
+    assert '密码' not in issue.read_text() and '小蓝' not in issue.read_text()
+    assert not state()['sessions']
+
+
+def test_failed_merge_reuses_pending_and_defers_it_while_source_active():
+    path = session('original', 't1', message('A'), message('B'))
+    item = dict(claim='only A', scope='field', refs=['E1'])
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [item]}, {})
+    key, = state()['pending']
+    with path.open('a') as file:
+        print(json.dumps(message('Correction')), file=file)
+    assert execute(busy=['t1']) == (1, [])
+    code, (inputs, merge) = execute({'S1': []}, {key: 'skip'})
+    assert code == 0
+    assert inputs == {'S1': {'E1': ['input', 'Correction']}}
+    assert merge[key]['sources'][0]['pos'] == 2
+    assert not state()['pending']
+
+
+def task():
+    tasks = sleep.LOCAL / 'tasks'
+    tasks.mkdir()
+    (tasks / (TASK + '.md')).write_text(f'---\nid: {TASK}\nrouter: t1\nworkers: [t2]\n---\n# Field\n')
+    return tasks
+
+
+def test_new_block_stops_next_batch(monkeypatch):
+    tasks = task()
+    session('a', 't1', message('first'))
+    session('b', 't2', message('protected'))
+    monkeypatch.setattr(sleep, 'BUDGET', 100)
+
+    def model(prompt):
+        assert 'protected' not in prompt
+        (tasks / 'hold.md').write_text(f'# 撤回待处理：Field\n待处理原文位置：{TASK}\n')
+        return {'S1': []}
+
+    with pytest.raises(PermissionError):
+        sleep.run(datetime.now(timezone.utc), set(), model)
+    assert list(state()['sessions']) == ['pi:a']
+
+
+def test_unread_correction_in_new_session_holds_only_same_task():
+    task()
+    session('old', 't2', message('local time'))
+    item = dict(claim='local time', scope='field', refs=['E1'])
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [item]}, {})
+    session('new', 't2', message('correction: UTC'))
+    session('other', 't3', message('unrelated'))
+    code, (reader,) = execute({'S2': []})
+    assert code == 1 and len(reader) == 2
+    assert 'pi:other' in state()['sessions'] and len(state()['pending']) == 1
+
+
+def test_conflict_keeps_report_locations_not_router_as_task_identity():
+    task()
+    path = session('router', 't1', message('Field timezone'), message('<hc from="t2">DONE | local</hc>'),
+                   message('<hc from="t2">CHANGES_REQUESTED | UTC</hc>'))
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [dict(claim='local', scope='field', refs=['E1'])]}, {})
+    key, = state()['pending']
+    assert state()['pending'][key]['sources'][0]['task'] is None
+    execute({key: 'conflict'})
+    with path.open('a') as f:
+        print(json.dumps(message(f'<hc from="t2">APPROVED_CLEANED | {TASK}</hc>')), file=f)
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({})
+    late, = state()['pending'].values()
+    assert late['recheck'] and late['sources'][0]['pos'] == 5
+
+
+def test_late_review_only_reopens_associated_task(tmp_path):
+    task()
+    session('orchestrator', 't2', message('<hc from="t1">转述</hc>'), parent='t1')
+    session('reviewer', 't3', message('<hc from="t2">转述</hc>'), parent='t2')
+    session('parallel', 't4', message('<hc from="t1">转述</hc>'), parent='t1')
+    path = session('router', 't1', message('仅改测试机'))
+    assert execute({'S1': []})[0] == 0
+    evidence = tmp_path / '.local/share/hc-bot/reports/memory-evidence'
+    evidence.mkdir(parents=True)
+    (evidence / 'sleep-test.jsonl').write_text(json.dumps(dict(task=TASK)))
+    with path.open('a') as f:
+        print(json.dumps(message('<hc from="t4">DONE | unrelated</hc>')), file=f)
+        print(json.dumps(message('<hc from="t3">CHANGES_REQUESTED | 复审未通过</hc>')), file=f)
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({})
+    key, = state()['pending']
+    code, (handoff,) = execute({key: 'conflict'})
+    assert code == 0
+    assert handoff[key]['recheck'] and handoff[key]['sources'][0]['task'] == TASK
+    assert handoff[key]['sources'][0]['sender'] == 't3'
+    assert execute() == (0, [])
+
+
+def test_unreadable_session_does_not_advance_or_replay_others():
+    path = session('broken', 't1', message('unread'))
+    path.write_text(path.read_text() + '{')
+    session('other', 't2', message('ok'))
+    assert execute({'S1': []})[0] == 1
+    assert list(state()['sessions']) == ['pi:other']
+    path.write_text(path.read_text()[:-1])
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'unread']}}])
+
+
+@pytest.mark.parametrize('kind,body', [('forget', '忘记上一条'), ('withdrawal', '撤回授权')])
+def test_protect_before_read_even_if_still_busy(kind, body):
+    session('old', 't1', message('sensitive old value'))
+    session('new', 't2', message(body))
+    with pytest.raises(PermissionError):
+        execute(busy=['t2'])
+    hold, = sleep_issues.AREA.glob(kind + '-*.json')
+    assert 'sensitive old value' not in hold.read_text()
+    assert memory_markdown.Memory().paused
+    assert not state()['sessions']
+
+
+def test_resolved_scope_stays_excluded_on_replay():
+    session('a', 't1', message('private old fact'), message('请忘记上一条'), message('新要求'))
+    with pytest.raises(PermissionError):
+        execute()
+    issue, = sleep_issues.AREA.glob('forget-*.json')
+    data = json.loads(issue.read_text())
+    data['sources'].append(dict(session='pi:a', pos=2))
+    (issue.parent / 'resolved').mkdir()
+    issue.write_text(json.dumps(data))
+    issue.rename(issue.parent / 'resolved' / issue.name)
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', '新要求']}}])
+
+
+def test_drafts_rechecked_only_when_target_changes(tmp_path):
+    drafts = sleep.LOCAL / 'memory-drafts.md'
+    drafts.write_text('memory/user/preferences.md#日志')
+    drafts.chmod(0o600)
+    assert execute({'drafts': 'draft'}) == (0, [{'drafts': {'recheck': True}}])
+    assert execute() == (0, [])
+    target = tmp_path / 'memory/user/preferences.md'
+    target.parent.mkdir(parents=True)
+    target.write_text('新版本')
+    sleep.git(tmp_path, 'init', '-q')
+    sleep.git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'base')
+    sleep.git(tmp_path, 'add', 'memory')
+    assert execute({'drafts': 'draft'})[0] == 0
+    assert execute() == (0, [])
+    sleep.git(tmp_path, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'user edit')
+    assert execute({'drafts': 'covered'}) == (0, [{'drafts': {'recheck': True}}])
+
+
+def test_broken_later_batch_only_replays_unfinished_events(monkeypatch):
+    monkeypatch.setattr(sleep, 'BUDGET', 100)
+    session('multiple', 't1', message('A'), message('B'))
+    assert execute({'S1': []}, {})[0] == 1
+    assert state()['sessions']['pi:multiple']['pos'] == 2
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'B']}}])
+
+
+def test_no_window_and_no_local_space_never_launches_hidden(monkeypatch):
+    monkeypatch.setenv('PATH', '')
+    monkeypatch.setattr(sleep, 'hc', {'ls': {'terminals': []}}.__getitem__)
+    with pytest.raises(RuntimeError, match='unique local'):
+        sleep.launch()
+
+
+def test_reported_merge_without_evidence_keeps_proposal():
+    session('source', 't2', message('outside only'))
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [dict(claim='outside', scope='field', refs=['E1'])]}, {})
+    key, = state()['pending']
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({key: 'merged'})
+    assert key in state()['pending']
