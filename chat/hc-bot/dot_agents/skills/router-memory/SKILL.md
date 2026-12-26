@@ -17,7 +17,7 @@ description: 检索和更新本工作区 hc-bot Router 的长期记忆与本机�
 | `memory/infrastructure/` | 机器清单 `machines.md`、共享服务、网络与系统维护 | 是 |
 | `memory/projects/<id>/` | `index.md` 用于定位，专题页记录单个项目的判断和限制 | 是 |
 | `memory/knowledge/` | 跨项目工具、排障与研究 | 是 |
-| `memory/user/` | `profile.md` 记背景，`preferences.md` 记今后怎么做，`feedback.md` 记纠正及适用范围并链接已采纳的偏好 | 是 |
+| `memory/user/` | `profile.md` 记背景，`preferences.md` 记用户偏好和适用范围 | 是 |
 | `.local/journal/YYYY-MM-DD.md` | 当时的选择和缘由 | 仅 `--journal` |
 | `.local/tasks/` | 短期活跃任务，见 [router-active-tasks](../router-active-tasks/SKILL.md) | 是（短期） |
 | `~/.local/share/hc-bot/reports/<任务目录名>/` | 已验收报告归档，排除二进制、构建产物和凭据 | 不在仓库 |
@@ -64,7 +64,7 @@ jq -c --arg p '.local/journal/2026-12-17.md' --arg s '67 表修标点后仍然�
 ```bash
 s=.agents/skills/router-memory/scripts/search.sh
 $s Langfuse
-$s --project ai-service --show 'Task 归组'
+$s --project ai-service --show 'ai-agent-service'
 $s --all 旧称 新称
 $s --journal --since 2026-12-17 --until 2026-12-18 --show 搁置
 ```
@@ -89,7 +89,7 @@ Journal 只在本机使用，目录权限 0700，文件权限 0600，不提交�
 
 ## 写入判断
 
-收到纠正、决定或交付时，先问自己：下次遇到什么条件，该怎么做，依据在哪？白天、复盘和夜间都按下次能独立做出的判断逐条取舍。一次实测也可以入选。已核实的局部事实可以先记，不必等整项验收。
+收到纠正、决定或交付时，先按[长期记忆保留什么](../../../memory/user/preferences.md#长期记忆保留什么)判断是否值得记。白天、复盘和夜间都逐条确认：下次遇到什么条件，该怎么做，依据在哪？一次实测也可以作为依据。已核实的局部事实可以先记，不必等整项验收。
 
 1. 沿任务核对原始要求、纠正、交付和复审。查引用报告里的例外、未测项和失败样例。分别看入口、决定和验证中容易出错的地方。例如，记过“样本回读要精确比对”不代表记过“评测输入要排除标注”。只选有证据且会改变下次做法的内容。
 2. 从下次会查的问题写起，说明在什么环境或版本下怎么判断、怎么做。把影响选择的限制写成具体条件，例如“读实例可能在提交后回填旧值，要求立即生效时查读实例”。其余未测项留在报告里，省去逐条免责声明。区分核查范围与对象状态，例如“未还原历史模板”只说明这次比较用了什么模板。溯源用原始时间，不用转发时间。

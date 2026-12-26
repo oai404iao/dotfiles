@@ -16,7 +16,7 @@ description: "用户明确要求管理个人 TODO、待办、GTD 或 Mindwtr 时
 ## 执行入口（`agy` / `pi` 分工）
 
 - 在 `pi` 会话中，直接调用 `mindwtr_*` MCP 工具读写。
-- 在 `agy` 会话中，由 `agy` 分析、拆解任务，确定要写入的原文和字段。再派 `pi` Worker（如 `integrator`）调用 `mindwtr_*` 原样写入并核实结果。分工原因见 `memory.md`。
+- 在 `agy` 会话中，由 `agy` 分析、拆解任务，确定要写入的原文和字段。再派 `pi` Worker（如 `integrator`）调用 `mindwtr_*` 原样写入并核实结果。
 
 ## GTD 五步映射
 
