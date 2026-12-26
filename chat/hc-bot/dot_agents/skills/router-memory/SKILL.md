@@ -13,7 +13,7 @@ description: 检索和更新本工作区 hc-bot Router 的长期记忆与本机�
 
 | 位置 | 内容 | 纳入检索 |
 | --- | --- | --- |
-| `memory.md` | 导航和执行前必看的授权边界 | `--all` |
+| `memory.md` | 导航和执行前必看的授权边界 | 默认查标题，`--all` 查正文 |
 | `memory/infrastructure/` | 机器清单 `machines.md`、共享服务、网络与系统维护 | 是 |
 | `memory/projects/<id>/` | `index.md` 用于定位，专题页记录单个项目的判断和限制 | 是 |
 | `memory/knowledge/` | 跨项目工具、排障与研究 | 是 |
@@ -63,15 +63,22 @@ jq -c --arg p '.local/journal/2026-12-17.md' --arg s '67 表修标点后仍然�
 
 ```bash
 s=.agents/skills/router-memory/scripts/search.sh
+$s --list
+$s --read memory/infrastructure/ai-amd.md
+$s --read 'memory/infrastructure/machines.md#服务定位'
 $s Langfuse
 $s --project ai-service --show 'ai-agent-service'
 $s --all 旧称 新称
 $s --journal --since 2026-12-17 --until 2026-12-18 --show 搁置
 ```
 
-查事实用名称、别名或判断词。脚本每次从 Markdown 重建小节，多个词取并集，不解析整句。默认列出命中小节，短期任务单列，每项只出现一次。`--show` 只展开相关小节。仅命中文件名或别名时，换具体词查正文和适用边界。任务详情用 `tasks.sh show`。
+先用地图里的完整偏好。事实以原文为准。已知入口时用 `--read` 读整页或指定小节，路径相对仓库根目录。清单问题读整页，区分已停用项和仅被引用的服务。
 
-`--project` 限定项目目录。`--all` 补查子串，未限定范围时还查根入口、角色和已结束任务，不含 Journal 和草案。`memory/environment/` 下的旧文件是只读兼容链接。脚本不可用时用 `rg -e 关键词 memory/`，任务另查。
+找不到入口时从问题提取名称、别名或判断词。脚本不解析整句，多个词取并集，同节多词优先。默认显示标题、原文行号和命中行，`--show` 展开相关小节。仅命中文件名或页级别名时列候选小节，不能据此推断归属。未命中时换一次有依据的别名。多个候选指向不同机器或操作时先问清对象。
+
+`--project` 限定项目目录。短期任务单列，详情用 `tasks.sh show`。`--all` 补查子串，未限定范围时还查根入口正文、角色和已结束任务，不含 Journal 和草案。Worker 用 `--worker`，仅查项目、机器、通用经验和偏好，授权与凭据问题交 Router。
+
+`brief`、搜索、`--read` 和未送达恢复共用停用检查。`.local/sleep-issues/` 有未核清的忘记或撤回请求时暂停读取。撤回记录指向的原始任务不参与搜索。待处理原文位置只是定位，撤回某动作的许可不等于忘记该页现行约束。脚本无法判定自然语言中的授权范围，仍须按下文核实。原文缺失或读取暂停时，不从兼容链接、旧缓存或其他脚本重建。
 
 接续任务时先用 [tasks.sh](../router-active-tasks/SKILL.md) 按稳定 ID、Router、Worker 查。用户只说“昨天”时，先列出各 Router 未结束的任务。按本机日历确定日期，再查历史或[会话时间窗](../router-retro/references/collection.md)核对原始事件。文件修改时间或最近一条记录不足以确定任务。仍有多个可能时，问项目或任务名。终端状态用 `hc machine ls`、`hc ls`、`hc get` 核实，业务状态交 Worker 核实。
 

@@ -29,7 +29,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     folder = tmp_path / 'scripts'
     folder.mkdir()
-    for name in ('dispatch.py', 'memory_brief.py', 'memory_markdown.py'):
+    for name in ('dispatch.py', 'memory_brief.py', 'memory_markdown.py', 'memory_status.py'):
         shutil.copy(SCRIPT.with_name(name), folder)
     Path('memory/user').mkdir(parents=True)
     Path('memory/user/preferences.md').write_text(
@@ -94,7 +94,7 @@ def test_replay_original_once(home):
     packet = Path(".local/state/hc-bot/dispatch-pending/t7")
     assert packet.stat().st_mode & 0o777 == 0o600
     home.unlink()
-    Path('memory/user/preferences.md').write_text('## 回复语言\n已更新\n')
+    Path('memory/user/profile.md').write_text('# 画像已更新\n')
     assert invoke(*RECOVER[:2]).returncode != 0
     result = invoke(*RECOVER)
     assert json.loads(result.stdout)["first_message"] == "recovered"
@@ -182,7 +182,7 @@ def test_brief_is_metadata_and_preserves_worker_bootstrap(home):
     delivered = calls()[-1][-1]
     assert delivered.startswith(first + 'cwd: /work\n')
     assert delivered.endswith(body)
-    assert 'ai-amd.md' in delivered and 'gfx1151' in delivered
+    assert 'ai-amd.md' in delivered and 'gfx1151' not in delivered
     assert 'localhost' in delivered and '防火墙' in delivered
     assert '不相关' not in delivered
     assert 'gfx1151' not in json.dumps(records())
@@ -197,14 +197,14 @@ def test_router_preview_and_cwd_role_handoff(home):
     Path('bots/builder').mkdir(parents=True)
     Path('bots/builder/MEMORY.md').write_text('## Learned Patterns\n- 只供开发者参考\n')
     router = invoke('brief', 'repo_name', 'ASR').stdout
-    assert '默认简体中文' in router and '只读实例' in router
-    assert 'asr.md#语音识别' in router and '细节不自动传递' not in router
+    assert '默认简体中文' in router and '只读实例' not in router
+    assert 'asr.md：语音识别' in router and '细节不自动传递' not in router
     assert '只供开发者参考' not in router
     assert not Path('calls').exists()
     Path('memory/user/preferences.md').write_text('## 回复语言\n刚更新\n')
     assert 'unsent' in invoke('run', '--name', 'child', '--cwd', '/work/repo_name/src', 'builder').stdout
     delivered = calls()[-1][-1]
-    assert '只供开发者参考' in delivered and '只读实例' in delivered and '刚更新' in delivered
+    assert '只供开发者参考' not in delivered and '只读实例' not in delivered and '刚更新' in delivered
 
 
 def test_forwarded_task_refreshes_memory_only_in_metadata(home):
@@ -233,11 +233,11 @@ def test_brief_does_not_copy_private_material_or_follow_links(home):
         '```\n## 假标题\n不要复制\n```\n'
     )
     preview = invoke('brief', 'linked', 'box', 'profile').stdout
-    assert '机器备注' in preview and '不要复制' not in preview
+    assert 'box.md' in preview and '机器备注' not in preview and '不要复制' not in preview
     assert '历史记录不授予权限' in preview
     Path('.local/sleep-issues').mkdir()
     Path('.local/sleep-issues/forget-test.json').touch()
-    assert '机器备注' not in invoke('brief', 'box').stdout
+    assert 'box.md' not in invoke('brief', 'box').stdout
 
 
 def test_brief_budget_never_truncates_task(home):
@@ -250,5 +250,96 @@ def test_brief_budget_never_truncates_task(home):
     assert 'unsent' in invoke(*RUN, task=task).stdout
     delivered = calls()[-1][-1]
     assert delivered.endswith(task)
-    assert 0 < len(delivered) - len(task) <= 2002
-    assert '摘' * 315 in delivered
+    assert 0 < len(delivered) - len(task) <= 4002
+    assert '摘' * 315 not in delivered
+
+
+def test_ready_map_is_independent_of_task_and_cwd(home):
+    infra = Path('memory/infrastructure')
+    infra.mkdir()
+    (infra / 'machines.md').write_text('---\nkeywords: ["Alma Server", ALMA_SERVER, 密钥]\n---\n# 机器\n## dev\n内部端口\n')
+    (infra / 'ai-amd.md').write_text('---\nkeywords:\n- Gufo\n- OneJev\n---\n# 服务\n## SSH ai-amd\n身份\n')
+    preview = invoke('brief').stdout
+    assert 'Alma Server' in preview and 'Gufo' in preview and 'OneJev' in preview
+    assert '密钥' not in preview and '内部端口' not in preview and 'ALMA_SERVER' not in preview
+    assert invoke('brief', '--cwd', '/other', 'ai-amd').stdout == preview
+    assert 'unsent' in invoke(*RUN, task='READY').stdout
+    assert calls()[-1][-1] == preview + '\nREADY'
+
+
+def test_rebootstrap_uses_verified_role_and_fresh_map(home):
+    first = 'Read /home/hisir/.agents/skills/poteto-mode/worker.md before anything else.\n'
+    body = '--- 用户消息 ---\n【只读记忆摘要】\n原样保留\n【记忆摘要结束】\n' + TASK
+    task = first + 'cwd: /work\n【只读记忆摘要】\n旧地图\n【记忆摘要结束】\n\n' + body
+    Path('get').write_text(json.dumps(dict(TERM, turn=9, first_message={'sent': True})))
+    assert invoke('rebootstrap', 't7', task=task).returncode != 0
+    assert invoke('rebootstrap', 't7', '--confirmed-new', task=task).returncode == 0
+    message = calls()[-1][-1]
+    assert calls()[-1][:-1] == ['send', '--json', '--if', 'idle', 't7']
+    assert message.startswith(GUIDE + '\n\n' + first) and message.count(GUIDE) == 1
+    assert '旧地图' not in message and message.endswith(body)
+    assert message.count('【只读记忆地图】') == 1 and '默认简体中文' in message
+    Path('get').write_text(json.dumps(dict(TERM, parent='t9')))
+    assert invoke('rebootstrap', 't7', '--confirmed-new', task=task).returncode != 0
+    assert sum(c[0] == 'send' for c in calls()) == 1
+
+
+@pytest.mark.parametrize('change', ['forget', 'withdrawal', 'blocked', 'missing'])
+def test_recovery_stops_on_invalidation(home, change):
+    assert 'unsent' in invoke(*RUN).stdout
+    Path('.local/sleep-issues').mkdir()
+    Path('.local/tasks').mkdir()
+    changes = {
+        'forget': Path('.local/sleep-issues/forget-1.json').touch,
+        'withdrawal': Path('.local/sleep-issues/withdrawal-1.json').touch,
+        'blocked': lambda: Path('.local/tasks/revoked.md').write_text(
+            '---\nstatus: blocked\n---\n# 撤回待处理：限制\n待处理原文位置：memory/user/preferences.md#回复语言\n'),
+        'missing': Path('memory/user/preferences.md').unlink,
+    }
+    changes[change]()
+    result = invoke(*RECOVER)
+    assert result.returncode != 0 and '停用' in result.stderr
+    assert not any(c[0] == 'send' for c in calls())
+
+
+def test_withdrawal_is_not_forgetting_current_restrictions(home):
+    Path('.local/tasks').mkdir(parents=True)
+    Path('.local/tasks/block.md').write_text(
+        '---\nstatus: blocked\n---\n# 撤回待处理：限制\n失效范围：禁止擅自限制\n'
+        '待处理原文位置：memory/user/preferences.md#部署服务的访问范围\n')
+    assert '不要擅加 localhost 或防火墙限制。' in invoke('brief').stdout
+
+
+def test_preference_with_child_conditions_is_navigation_only(home):
+    Path('memory/user/preferences.md').write_text(
+        '# 用户偏好\n## 回复语言\n默认简体中文。\n### 例外\n发给访客的信要用英文。\n## 验收门槛\n直接验收。\n')
+    preview = invoke('brief').stdout
+    assert '回复语言' in preview and '默认简体中文。' not in preview
+    assert '验收门槛：直接验收。' in preview
+
+
+def test_large_map_keeps_whole_sections_or_points_to_source(home):
+    Path('memory/user/preferences.md').write_text(
+        '# 用户偏好\n## 回复语言\n不要拆开\n\n' + '超' * 500 + '\n## 验收门槛\n不要单摘\n\n含凭据\n')
+    directory = Path('memory/knowledge')
+    directory.mkdir()
+    (directory / 'long.md').write_text('# 大页\n' + '正文' * 5000)
+    result = invoke('brief').stdout
+    assert '回复语言' in result and '验收门槛' in result
+    assert '不要拆开' not in result and '不要单摘' not in result
+    assert 'long.md：大页' in result and '正文' not in result
+    for i in range(140):
+        (directory / f'another-topic-{i}.md').write_text('# 其他主题\n')
+    result = invoke('brief').stdout
+    assert len(result.rstrip()) <= 4000 and '省略' in result and '--list' in result
+
+
+def test_forwarded_ready_without_user_delimiter(home):
+    Path('run').write_text(json.dumps(dict(TERM, first_message={'sent': True, 'started': True})))
+    assert invoke(*RUN, task='READY').returncode == 0
+    forwarded = calls()[-1][-1]
+    Path('memory/user/preferences.md').write_text('## 回复语言\n新语言\n')
+    assert invoke(*RUN, task=forwarded).returncode == 0
+    refreshed = calls()[-1][-1]
+    assert refreshed.count('【只读记忆地图】') == 1 and refreshed.endswith('READY')
+    assert '新语言' in refreshed and '默认简体中文' not in refreshed

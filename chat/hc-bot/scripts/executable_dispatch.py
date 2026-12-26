@@ -1,8 +1,13 @@
-#!/usr/bin/env python3
-"""Preview memory, launch a local hc role, or recover an explicitly unsent message."""
+#!/usr/bin/env -S uv run --no-project --script
+# /// script
+# dependencies = ["PyYAML"]
+# ///
+"""Preview memory, start or rebootstrap a local hc role, or recover an unsent message."""
 
 import argparse
 import datetime
+from hashlib import sha256
+import importlib.util
 import json
 import os
 import re
@@ -11,7 +16,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __name__ == '__main__' and importlib.util.find_spec('yaml') is None:
+    os.execvp('uv', ['uv', 'run', '--no-project', '--script', *sys.argv])
+
 from memory_brief import brief, with_memory
+from memory_markdown import Memory
 
 STATE = Path.home() / ".local/state/hc-bot"
 PENDING = STATE / "dispatch-pending"
@@ -52,37 +61,53 @@ def report(meta, state, receipt):
 
 
 def run(args, parent):
-    task = sys.stdin.read()
-    if (
-        not task.strip()
-        or not args.cwd.is_absolute()
-        or not re.fullmatch("[a-z0-9_-]+", args.role)
-    ):
-        sys.exit("Provide a nonempty task on stdin, absolute cwd and local role name")
+    task = sys.stdin.buffer.read().decode('utf-8')
+    if not task.strip():
+        sys.exit('Provide a nonempty task on stdin')
+    if args.command == 'rebootstrap':
+        current = hc('get', args.terminal)
+        if (current.get('address') != args.terminal or current.get('parent') != parent
+                or current.get('state') != 'live' or (current.get('status') or {}).get('state') != 'idle'):
+            sys.exit('Expected an idle local terminal of the current parent')
+        role = current.get('template')
+    else:
+        if not args.cwd.is_absolute():
+            sys.exit('Expected an absolute cwd')
+        role = args.role
+    if not re.fullmatch('[a-z0-9_-]+', role or ''):
+        sys.exit('Expected a local role name')
     commands = {t["name"]: t["command"] for t in hc("templates").get("templates", [])}
-    if args.role not in commands:
+    if role not in commands:
         sys.exit("Role not listed by hc templates")
-    command = commands[args.role]
+    command = commands[role]
     argv = shlex.split(command)
     model = argv[argv.index("--model") + 1]
-    template = Path.home() / ".config/herdr-core/templates" / f"{args.role}.md"
+    template = Path.home() / ".config/herdr-core/templates" / f"{role}.md"
     header, _, guide = template.read_text().partition("\n---\n")
     if (
-        f"name: {args.role}" not in header.splitlines()
+        f"name: {role}" not in header.splitlines()
         or f"command: {command}" not in header.splitlines()
         or not guide.strip()
     ):
         sys.exit("Cannot match local role template to hc templates")
 
-    task = with_memory(args.role, args.cwd, task)
+    memory = Memory()
+    mapping = brief(memory)
+    task = with_memory(task, mapping)
+    message = guide.strip() + "\n\n" + task
+    meta = {"parent": parent, "role": role, "model": model}
+    if args.command == 'rebootstrap':
+        receipt = hc('send', '--if', 'idle', args.terminal, message)
+        state = 'sent' if type(receipt.get('turn')) is int else 'unknown'
+        return report(dict(meta, terminal=args.terminal), state, receipt)
     options = ["--bg", "--name", args.name, "--cwd", args.cwd]
     if parent is None:
         options.append("--no-parent")
-    result = hc("run", *options, "--", args.role, task)
+    result = hc("run", *options, "--", role, task)
     if not result.get("address"):
         sys.exit("Launch unknown; inspect hc ls/get/read before taking further action")
     address = terminal(result["address"])
-    meta = {"terminal": address, "parent": parent, "role": args.role, "model": model}
+    meta['terminal'] = address
     receipt = result.get("first_message")
     if not isinstance(receipt, dict):
         return report(meta, "unknown", {})
@@ -91,7 +116,7 @@ def run(args, parent):
     if (
         receipt.get("sent") is not False
         or result.get("parent") != parent
-        or result.get("template") != args.role
+        or result.get("template") != role
     ):
         return report(meta, "unknown", receipt)
     PENDING.mkdir(mode=0o700, exist_ok=True)
@@ -100,7 +125,9 @@ def run(args, parent):
             {
                 "meta": meta,
                 "created_ms": result["created_ms"],
-                "message": guide.strip() + "\n\n" + task,
+                "message": message,
+                "map_sha256": sha256(mapping.encode()).hexdigest(),
+                "withdrawals": memory.withdrawals,
             },
             file,
         )
@@ -127,6 +154,12 @@ def recover(address, parent):
     ):
         sys.exit("Not the original idle, unsent terminal; inspect hc get/read")
 
+    memory = Memory()
+    if (memory.paused or memory.withdrawals != packet.get('withdrawals')
+            or sha256(brief(memory).encode()).hexdigest() != packet.get('map_sha256')):
+        pending.rename(pending.with_suffix('.stopped'))
+        sys.exit('停用旧包：记忆地图或撤回范围已变或无法核实。核清后按新任务派发。')
+
     # Claim before sending: a crash or ambiguous receipt must not enable a second paste.
     claimed = pending.rename(pending.with_suffix(".attempted"))
     receipt = hc("send", "--if", "idle", address, packet["message"])
@@ -147,6 +180,10 @@ def main():
     launch.add_argument("--cwd", required=True, type=Path)
     launch.add_argument("--name", required=True)
     launch.add_argument("role")
+    reset = commands.add_parser('rebootstrap', allow_abbrev=False, help='send role guide and task after /new')
+    reset.add_argument('terminal', type=terminal)
+    reset.add_argument('--confirmed-new', action='store_true', required=True,
+                       help='only after confirming /new has completed and the session is empty')
     replay = commands.add_parser("recover", allow_abbrev=False)
     replay.add_argument("terminal", type=terminal)
     replay.add_argument(
@@ -159,16 +196,16 @@ def main():
     if args.command == "brief":
         if not re.fullmatch("[a-z0-9_-]+", args.role):
             parser.error("expected a local role name")
-        print(brief(args.role, args.cwd, " ".join(args.topics)))
+        print(brief(Memory()))
         return 0
     parent = os.environ.get("HC_TERMINAL_ID")
     if parent is not None:
         terminal(parent)
     os.umask(0o077)
     STATE.mkdir(parents=True, exist_ok=True)
-    return (
-        run(args, parent) if args.command == "run" else recover(args.terminal, parent)
-    )
+    if args.command == 'recover':
+        return recover(args.terminal, parent)
+    return run(args, parent)
 
 
 if __name__ == "__main__":

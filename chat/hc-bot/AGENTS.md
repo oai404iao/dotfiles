@@ -40,7 +40,7 @@ Router 只能在自己所在的 machine 启动或续派 hc Worker。远端操作
 
 用 `hc --skill` 查当前版本的协作手册，参数以 `hc <command> --help` 为准。本目录不复制 CLI 手册。
 
-1. 派发前读取 [memory.md](memory.md)。用 router-memory 的 `search.sh` 检索长期记忆和活跃任务 `.local/tasks/`，只读命中小节和适用条件。核对依据时按 router-memory 查本机私有定位。追溯缘由单独用 `search.sh --journal`，历史记录不能证明现状或授权。
+1. 先按 [pstack](bots/_shared/pstack.md) 读记忆地图和 [memory.md](memory.md)。偏好已足够时直接采用。入口明确时用 router-memory 的 `search.sh --read` 读原文小节或清单整页，否则提取名称或别名检索。核对依据时按 router-memory 查本机私有定位。追溯缘由单独用 `search.sh --journal`，历史记录不能证明现状或授权。
 2. 接续任务时，用任务 ID、Router 和 Worker 区分任务，定位项目、原 Worker 和地址。按 Router、Worker 编号查询的方法见 [router-active-tasks skill](.agents/skills/router-active-tasks/SKILL.md)。记忆只作索引，每次操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
 3. 用 `hc templates` 查可用角色。每个角色的职责与经验见 `bots/<role>/` 下的 `SOUL.md` 和 `MEMORY.md`。全局分析与架构取舍选 `architect`（`agy`），知识删减、定稿与文风把关选 `curator`（`agy`）。机械整理和常规同步用脚本或 `pi`，其余按模板分工。
 4. 若同一 `cwd` 已有 Worker 在执行写任务，必须把新任务交给 `orchestrator` 或使用独立 `worktree`。涉及 SSH、`sudo` 或外部鉴权时，先核对凭据或免密状态。

@@ -4,7 +4,7 @@ Router 按 [AGENTS.md](../../AGENTS.md) 处理对话、路由和 hc-bot 自身�
 
 执行者按当前目标主动选用技能，读取对应的 `~/.agents/skills/<技能名>/SKILL.md`，复用已完成步骤的结果。
 
-- 交互式 Router 首次处理消息时，在工作区运行 `uv run --no-project python scripts/dispatch.py brief` 读取[记忆摘要](protocol.md#记忆摘要)。可附项目、机器或主题关键词，禁止把用户原文或凭据拼进命令。切换任务或压缩上下文后若缺少相关记忆，按需刷新。
+- 交互式 Router 在每个新会话首次处理消息前，运行 `uv run --no-project python scripts/dispatch.py brief` 读取[记忆地图](protocol.md#记忆地图)，再用 `.agents/skills/router-memory/scripts/search.sh --read memory.md` 核对根入口。地图不需要关键词，勿把原文或凭据传给 `brief`。Router 查原文时省略地图示例里的 `--worker`。
 - 用户没方向时，Router 先按[方向探索与执行](../../AGENTS.md#方向探索与执行)梳理已有信息。咨询只给建议，不默认启动访谈、写需求稿或派发实现。
 - 角色权限、项目约束、用户授权和[共享协议](protocol.md)优先。若建设工具、并行试做或修改规范超出任务范围，先提建议，获准再做。只读角色只调查和汇报。
 - 遇到 Cursor 专属步骤，按当前 harness 的 pstack 适配规则处理。缺少技能、工具或证据时，说明哪些步骤没做。若改用其他检查，按实际执行的检查汇报。

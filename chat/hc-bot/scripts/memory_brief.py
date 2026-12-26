@@ -1,160 +1,85 @@
-"""Build a bounded, read-only excerpt from the current checkout. No hc or network."""
+"""Build a bounded, task-independent map of the current checkout."""
 
 import re
-from pathlib import Path
 
-from memory_markdown import FRONT, sections
+from memory_markdown import PAUSED, PREFERENCES, PRIVATE, ROOT, TOPICS
 
-ROOT = Path(__file__).resolve().parents[1]
-LIMIT = 2000
-START = '【只读记忆摘要】'
-END = '【记忆摘要结束】'
-PREFERENCES = 'memory/user/preferences.md'
-CORE = ('回复语言', '先设计时何时停下', '验收门槛', '部署服务的访问范围')
-PRIVATE = re.compile(
-    r'授权|权限|获准|免密|凭据|凭证|密码|令牌|密钥|私钥|待核实|撤回|忘记|保密|隐私|口令|'
-    r'password|secret|token|api[ _-]?key|bearer|credentials?|auth\.json|://[^/\s]+@|'
-    r'private key|sk-[A-Za-z0-9]|[A-Za-z0-9_+=-]{40,}|[\x00-\x08\x0b-\x1f]|--- 用户消息 ---|</?hc\b',
-    re.I,
-)
+LIMIT = 4000
+START = '【只读记忆地图】'
+END = '【记忆地图结束】'
+CORE = ('回复语言', '先设计时何时停下', '长期记忆保留什么', '验收门槛', '部署服务的访问范围')
 
 
-def page(path):
-    try:
-        if not path.is_file() or path.resolve() != path:
-            return (), {}
-        text = path.read_text(encoding='utf-8')
-    except (OSError, UnicodeError, RuntimeError):
-        return (), {}
-    front = FRONT.match(text)
-    # Only the short block-list aliases used in the topic files are launch hints.
-    aliases = ()
-    if front:
-        aliases = [s.strip(" '\"") for s in re.findall(r'^ *- +(.+)$', front[1], re.M)]
-        text = text[front.end():]
-    parts = {
-        title: lines[1:] for _, title, lines in sections(text.splitlines(), 1)
-        if title and not PRIVATE.search(title)
-    }
-    return aliases, parts
+def names(page):
+    seen = set()
+    candidates = page.aliases
+    if page.path == PREFERENCES or page.path.name == 'machines.md':
+        candidates = [s.title for s in page.sections] + candidates
+    for name in [page.title, *candidates]:
+        key = re.sub('[-_ ]+', '', name.casefold())
+        if key and key not in seen:
+            seen.add(key)
+            yield name
 
 
-def excerpt(lines, budget):
-    items = []
-    for raw in lines:
-        line = raw.strip()
-        if line.startswith(('```', '~~~', '<!--')):
-            break
-        if not line or line.startswith(('>', '|', '<', '- [')) or PRIVATE.search(line):
-            continue
-        item = line.removeprefix('- ')
-        if len(item) <= budget:
-            items.append(item)
-            budget -= len(item) + 1
-    return ' '.join(items)
-
-
-def matches(name, text):
-    if len(name) < 2:
-        return False
-    return bool(re.search(r'(?<![a-zA-Z0-9_-])' + re.escape(name) + r'(?![a-zA-Z0-9_-])', text, re.I))
-
-
-def related(title, text):
-    terms = re.findall(r'[a-zA-Z][a-zA-Z0-9_.-]{2,}|[\u4e00-\u9fff]{2,}', title)
-    return matches(title, text) or any(matches(term, text) for term in terms)
-
-
-def project_topic(path, text, project_names):
-    # A topic can share its project's aliases. Only a more specific hit is useful.
-    for topic in sorted(path.parent.glob('*.md')):
-        if topic == path or PRIVATE.search(topic.name):
-            continue
-        aliases, parts = page(topic)
-        specific = any(a.casefold() not in project_names and matches(a, text) for a in aliases)
-        for title in parts:
-            if specific or matches(topic.stem, text) or matches(title, text):
-                return f'；另见 {topic.name}#{title}'
-    return ''
-
-
-def topics(root, cwd, text):
-    for pattern in ('projects/*/index.md', 'infrastructure/*.md', 'knowledge/*.md'):
-        candidates = []
-        for path in sorted((root / 'memory').glob(pattern)):
-            name = path.parent.name if path.stem == 'index' else path.stem
-            aliases, parts = page(path)
-            if not parts or PRIVATE.search(name):
-                continue
-            names = {n.casefold() for n in (name, *aliases)}
-            if path.name == 'machines.md':
-                parts = {t: body for t, body in parts.items() if matches(t.split('：')[-1], text)}
-                if not parts:
-                    continue
-                rank = 0
-            elif path.stem == 'index' and names & cwd:
-                rank = 0
-            elif matches(name, text) and (name != 'ai' or re.search(r'(?i)ssh\s+`?ai(?![a-z0-9_-])', text)):
-                rank = 1
-            elif any(matches(n, text) for n in aliases):
-                rank = 2
-            elif path.parent.name == 'knowledge' and any(related(t, text) for t in parts):
-                rank = 3
-            else:
-                continue
-            candidates.append((rank, path, parts, names))
-        for _, path, parts, names in sorted(candidates)[:2]:
-            pointer = str(path.relative_to(root))
-            extra = project_topic(path, text, names) if path.stem == 'index' else ''
-            ranked = sorted(parts, key=lambda title: not related(title, text))
-            for title in ranked:
-                if path.parent.name == 'knowledge' and not related(title, text):
-                    continue
-                summary = excerpt(parts[title], 320)
-                if summary:
-                    yield f'{pointer}#{title}：{summary}{extra}'
-                    break
-            else:
-                yield pointer + extra
-
-
-def brief(role, cwd, task, root=ROOT):
+def brief(memory):
+    if memory.paused:
+        return f'{START}\n{PAUSED}\n{END}'
     lines = [
-        '以当前用户指令为准；历史记录不授予权限，执行前核实现状。',
-        f'原文相对 {root}。入口 memory.md；项目、机器、经验见 memory/{{projects,infrastructure,knowledge}}/。',
-        f'{root}/.agents/skills/router-memory/scripts/search.sh --show 关键词',
+        START,
+        '以当前指令为准。历史记录不授予权限，现状须实查，撤回和授权由 Router 核实。',
+        '先用完整偏好；别名只定位候选页，具体事实按需读原文。清单读整页，歧义先问。',
+        f'基准目录 {ROOT}，memory.md 为 Router 入口。用以下命令读取，勿绕过停用检查：',
+        f'{ROOT}/.agents/skills/router-memory/scripts/search.sh --worker --read 路径[#标题]',
+        '无明确入口时把 --read 路径换为 --show 关键词…，按名称或别名查；--list 列页。',
     ]
-    if any((root / '.local/sleep-issues').glob('forget-*.json')):
-        return f'{START}\n有待核实的忘记请求，暂停摘录，请 Router 先核对停用范围。\n{END}'
-    text = re.sub(r'(?m)^(?:cwd|汇报|汇报约定):.*$', '', task)
-    _, prefs = page(root / PREFERENCES)
-    extra = [t for t in prefs if t not in CORE and related(t, text)]
-    for title in (*CORE, *extra[:2]):
-        summary = excerpt(prefs.get(title, []), 220)
-        if summary:
-            lines.append(f'{PREFERENCES}#{title}：{summary}')
-    if role != 'router':
-        role_path = Path('bots') / role / 'MEMORY.md'
-        _, notes = page(root / role_path)
-        advice = excerpt(notes.get('Learned Patterns', []), 320)
-        if advice:
-            lines.append(f'{role_path}：{advice}')
-    lines.extend(topics(root, {p.casefold() for p in cwd.parts}, text))
-    result = START + '\n'
-    for line in lines:
-        if len(result) + len(line) + 1 + len(END) <= LIMIT:
-            result += line + '\n'
-    return result + END
+    prefs = memory.read(PREFERENCES, worker=True)
+    if prefs:
+        for title in CORE:
+            matches = [s for s in prefs.sections if s.title == title]
+            if len(matches) != 1 or matches[0].has_children:
+                continue
+            s = matches[0]
+            body = '\n'.join(s.lines[1:]).strip()
+            if (0 < len(body) <= 400 and not PRIVATE.search(' '.join(s.lines))
+                    and not re.search(r'(?m)^\s*(?:```|~~~|<!--|>|\|)', body)):
+                lines.append(f'{s.title}：{body}')
+    else:
+        lines.append('用户偏好不可用，请 Router 核对。')
+    paths = [PREFERENCES] + [p.relative_to(ROOT) for d in TOPICS
+                            for p in sorted((ROOT / 'memory' / d).rglob('*.md'))]
+    entries = []
+    for path in paths:
+        page = prefs if path == PREFERENCES else memory.read(path, worker=True)
+        if page:
+            entries.append((str(path), list(names(page))))
+
+    rows = [path + ('：' + labels[0] if labels else '') for path, labels in entries]
+    available = LIMIT - len('\n'.join([*lines, END]))
+    left = available - sum(len(row) + 1 for row in rows)
+    if left < 0:
+        rows = ['标题和别名已省略，用 --list 展开。', *(path for path, _ in entries)]
+        if sum(len(row) + 1 for row in rows) > available:
+            rows = ['省略各目录页名和别名，使用 --list 展开：memory/{user,infrastructure,projects,knowledge}/']
+    else:
+        for i, (_, labels) in enumerate(entries):
+            for name in labels[1:]:
+                if len(name) + 1 <= left:
+                    rows[i] += '、' + name
+                    left -= len(name) + 1
+    return '\n'.join([*lines, *rows, END])
 
 
-def with_memory(role, cwd, task):
+def with_memory(task, mapping):
+    block = re.compile(r'(?ms)^【只读记忆(摘要|地图)】\r?\n.*?^【记忆\1结束】\r?\n(?:\r?\n)?')
     boundary = re.search(r'^--- 用户消息 ---\r?$', task, re.M)
     if boundary:
         header, body = task[:boundary.start()], task[boundary.start():]
-        # Replace a forwarded brief only in metadata; the user body is opaque.
-        header = re.sub(rf'(?ms)^{START}\n.*?^{END}\n\n', '', header)
+        header = block.sub('', header)
     else:
         first = re.match(r'Read [^\n]*poteto-mode/worker\.md before anything else\.\r?\n', task)
         header = first[0] if first else ''
         body = task[len(header):]
-    return header + brief(role, cwd, header + body) + '\n\n' + body
+        if forwarded := block.match(body):
+            body = body[forwarded.end():]
+    return header + mapping + '\n\n' + body

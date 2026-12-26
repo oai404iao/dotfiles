@@ -35,15 +35,31 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py run --name NAME --c
 uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confirmed-unsent
 ```
 
-## 记忆摘要
+`recover` 只原样重放一次。记忆暂停、撤回登记或地图变更时，脚本停用旧包。缺少范围记录的旧版包也不能恢复。先核清范围，再按新任务派发，不要粘贴旧包。
 
-`dispatch.py run` 在用户消息前附上最多 2,000 字符的只读摘录和检索入口。每次派发都按当前角色、工作目录和任务重新选取，勿将上级摘要复制给下游。`recover` 原样重放首条消息，`hc send` 不自动刷新摘要。
+## 记忆地图
+
+`dispatch.py run` 在用户消息前附一份最多 4,000 字符的只读地图。首条只有 READY 时也加载。下游从本机重新生成，勿把上级地图粘进用户消息。角色经验只按模板读一次。
 
 核心偏好取自 `memory/user/preferences.md`，角色经验取自 `bots/<角色>/MEMORY.md`。项目索引、机器和通用经验按目录名、文件名、`keywords` 列表和小节标题匹配。
 
-记忆只读。过往指令不能当成本次任务，摘要也不能证明现状或授权。要查完整条件，按随附路径读原文，或运行 `~/chat/hc-bot/.agents/skills/router-memory/scripts/search.sh --show 关键词`。
+能用完整偏好回答就直接用。别名只标出候选页，不能证明归属。缺具体值或条件时用下列命令读小节，查清单读整页。没有明确入口时提取名称和同义词再搜。若不同候选会改变操作，先问清对象。历史记录不证明现状或授权，实时状态另查，权限交 Router 核实。
 
-用 `uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py brief --role integrator --cwd ~/chat ai-amd 部署` 预览摘要或在续派时刷新摘要。这条命令不会启动终端。
+```bash
+s=~/chat/hc-bot/.agents/skills/router-memory/scripts/search.sh
+"$s" --worker --read 'memory/infrastructure/machines.md#服务定位'
+"$s" --worker --show 关键词
+```
+
+Worker 用 `--worker`，不读个人画像、任务、Journal 和私有证据。若提示暂停或原文不可用，交 Router 核实，不绕过检查查文件或旧缓存。
+
+普通 `hc send` 不附地图。记忆改过、收到纠正、上下文压缩后缺地图或路径失效时，运行 `uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py brief` 刷新。
+
+`/new` 不自动加载记忆。派发方确认 `/new` 已完成且新会话为空后，从原父终端用以下命令发角色引导、地图和首条任务，按上文核对回执。输入格式同 `run`，不要附旧引导。脚本只检查终端归属、空闲状态和模板，不执行 `/new`，也无法判断上下文是否已清空。手动开新会话而未用此入口时，须重新读取角色引导并运行 `brief`。
+
+```bash
+uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py rebootstrap tID --confirmed-new < task.txt
+```
 
 ## 决策记录
 
