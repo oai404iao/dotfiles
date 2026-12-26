@@ -1,6 +1,7 @@
 # integrator MEMORY
 
-> Role-level operational learnings and pitfalls for `integrator`. Maintained by `curator` from verified `memory_note` proposals. Keep project-specific facts in `memory/projects/`.
+> `curator` records `integrator` lessons and pitfalls from verified `memory_note` proposals. Project facts belong in `memory/projects/`.
 
 ## Learned Patterns
-- Check `~/chat/hc-bot/memory/environment/` (`environment.md`, `tools-and-harnesses.md`, `network-and-services.md`) before troubleshooting local toolchain/SSH/sudo issues.
+
+- Before troubleshooting the local toolchain, SSH, or sudo, check `environment.md`, `tools-and-harnesses.md`, and `network-and-services.md` in `~/chat/hc-bot/memory/environment/`.

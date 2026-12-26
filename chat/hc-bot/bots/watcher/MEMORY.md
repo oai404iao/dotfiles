@@ -1,6 +1,7 @@
 # watcher MEMORY
 
-> Role-level operational learnings and pitfalls for `watcher`. Maintained by `curator` from verified `memory_note` proposals. Keep project-specific facts in `memory/projects/`.
+> `curator` records `watcher` lessons and pitfalls from verified `memory_note` proposals. Project facts belong in `memory/projects/`.
 
 ## Learned Patterns
-- Always cross-check `active-tasks` against live `hc ls` output; exited terminals still appear in `hc ls` until `hc rm` is run.
+
+- Always compare `active-tasks` with live `hc ls` output. An exited terminal still appears in `hc ls` until `hc rm` removes its entry.

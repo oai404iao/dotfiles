@@ -1,13 +1,15 @@
 ---
 name: router-active-tasks
-description: 维护 hc-bot Router 的活跃任务索引 .local/tasks/（派发任务的地址、负责 Worker、进度与阻塞）。用于新增、检索、更新、清理活跃任务记录；记录格式与 tasks.sh 命令以本 skill 为准。
+description: 用 tasks.sh 新增、检索、更新或清理 hc-bot Router 的活跃任务记录。索引 .local/tasks/ 记录任务地址、负责的 Worker、进度和阻塞。记录格式和命令用法以本技能为准。
 ---
 
 # 活跃任务
 
-`.local/tasks/<id>.md` 是短期记忆，记录会变化的进度：未提交、未推送、未部署、未安装、待联调、待用户决定。只记 hc 查不到的任务地址、负责 Worker、用户要求要点、已核实进度、阻塞与下一步；不记实现结论与验收证据（报告里有）。终端状态以 `hc ls` / `hc get` 为准。Router 直接维护，不提交（目录已被 Git 忽略）。
+Router 在 `.local/tasks/<id>.md` 维护任务的短期记忆。只补充 hc 查不到的信息：任务地址、负责的 Worker、用户要求要点、已核实的进度、阻塞和下一步。例如，记下哪些改动尚未提交、推送、部署或安装，哪些事项还在等联调或用户决定。实现结论和验收证据留在报告里。
 
-本机只维护 `.local/tasks/` 一份。迁移后 `memory/active-tasks/` 是兼容软链，不在旧路径另建目录。若两处各有独立目录，先核对差异，不覆盖或合并。
+本机只维护 `.local/tasks/`。Git 已忽略这个目录，任务记录不提交。迁移后，旧路径 `memory/active-tasks/` 只作兼容软链。若两处都是独立目录，先核对差异，禁止覆盖或合并。
+
+`.local/tasks/` 不存在只表示本机尚无登记。要确认 hc 是否有任务、终端处于什么状态，查 `hc ls` 或 `hc get`。
 
 ## 记录格式
 
@@ -32,14 +34,15 @@ source: 用户消息、Worker 汇报
 - 进展与下一步：<事实、阻塞与报告链接>
 ```
 
-- `id` 是脚本生成的稳定唯一编码，与 hc 终端编号无关，文件名与 ID 一致。
-- `router` 为负责 Router 地址，未指定时为 `null`；`workers` 是 Worker 地址列表，无 Worker 时为 `[]`。换人或接手时更新这些字段，不改 ID。
-- `status` 是人工登记的任务进度：`pending`、`working`、`blocked`、`done`、`cancelled`；未核实用 `unknown`，不等同于 hc 终端实时状态。
-- `keywords` 为 YAML 列表，与主题文件同一格式。`verified` 只在真实核实时更新，未核实为 `null`；改记录本身不代表重新核实。
+- 脚本为每项任务生成唯一的 `id`，用它命名文件。`id` 与 hc 终端编号无关，交接时保持不变。
+- 交接时更新 `router` 和 `workers`。`router` 填负责的 Router 地址，未指定时填 `null`。`workers` 列出 Worker 地址，没有 Worker 时填 `[]`。
+- `status` 记录人工登记的任务进度，未核实时填 `unknown`。它不表示 hc 终端的实时状态。
+- `keywords` 是 YAML 列表，格式与主题文件相同。
+- `verified` 未核实时填 `null`。只有核实进度后才更新这个字段，单改记录时保留原值。
 
 ## 命令
 
-通过 `.agents/skills/router-active-tasks/scripts/tasks.sh`（参数见 `--help`）管理；写入规则与并发检查见 [router-memory](../router-memory/SKILL.md)：
+用 `.agents/skills/router-active-tasks/scripts/tasks.sh` 管理记录。参数见 `--help`，写入规则与并发检查见 [router-memory](../router-memory/SKILL.md)。
 
 ```bash
 TASKS=.agents/skills/router-active-tasks/scripts/tasks.sh
@@ -52,18 +55,21 @@ $TASKS status task-<编码> done --expect <sha256>
 $TASKS delete task-<编码> --expect <sha256>
 ```
 
-- `add`、`update`、`status` 显式指定状态时仅接受 `pending`、`working`、`blocked`、`done`、`cancelled`、`unknown`。
-- 普通待决用 `add --status blocked` 新建记录，或用 `update <id> --status blocked` 更新已有任务，并在正文写明待决原因。
-- `block` 只登记用户明确撤回的授权，即使没有任务也要登记。它按 `--object` 与 `--source` 生成稳定 ID；同 ID 范围冲突时报错，不接管原负责人。
-- `search` 默认排除 `done` 与 `cancelled`；查历史加 `--all`，或显式指定 `--id` / `--status`。沿用旧授权或代确认前，须跨 Router 执行 `$TASKS search --status blocked`（不加 `--router` 或关键词过滤）。
-- 基于先前核对结果执行 `update`、`status`、`delete` 时，传 `--expect <原文件 SHA256>` 防并发覆盖。
-- `delete` 仅删除指定 ID 的任务文件，不停止 hc 终端或删除项目文件。
+- 用 `add`、`update` 或 `status` 指定状态时，只能选 `pending`、`working`、`blocked`、`done`、`cancelled` 或 `unknown`。
+- 普通待决事项用 `add --status blocked` 新建，已有任务用 `update <id> --status blocked`。在正文写明待决原因。
+- `block` 专用于登记用户明确撤回的授权。即使没有任务也要登记。脚本按 `--object` 和 `--source` 生成稳定 ID，保留原负责人。同一 ID 的撤权范围冲突时，脚本会报错。
+- `search` 默认排除 `done` 和 `cancelled`。查历史时加 `--all`，或指定 `--id` 或 `--status`。
+- 沿用旧授权或代确认前，须执行 `$TASKS search --status blocked`，检查所有 Router 的记录。不得用 `--router` 或关键词缩小范围。
+- 根据先前核对的记录执行 `update`、`status` 或 `delete` 时，传 `--expect <原文件 SHA256>`，防止覆盖他人的改动。
+- `delete` 只删除指定 ID 的任务文件。hc 终端和项目文件保持原状。
 
 ## 清理
 
-任务已验收、取消或被替代后，先把仍有效的结论按 [router-memory](../router-memory/SKILL.md) 归入主题文件，再处理活跃记录。待决定、待联调、待验收，以及撤权或待决 `blocked` 记录不得随完成任务清掉；清理只列本 Router 已验收项，不自动删文件或停终端。
+任务验收、取消或被替代后，先按 [router-memory](../router-memory/SKILL.md) 把仍有效的结论归入主题文件，再处理活跃记录。
 
-夜间定时整理仅凭确定的收尾证据补记任务状态，不接管在办任务（详见 [router-memory](../router-memory/SKILL.md)）。活跃任务目录不存在表示本地尚无登记，不代表 hc 没有任务；实际会话状态仍以 `hc ls` / `hc get` 为准。
+清理时只列出本 Router 已验收的任务，不自动删文件或停终端。保留待决定、待联调、待验收的任务，以及登记撤权或待决事项的 `blocked` 记录。
+
+夜间定时整理只在有明确收尾证据时补记状态。在办任务仍由原负责人处理，详见 [router-memory](../router-memory/SKILL.md)。
 
 ## 测试
 

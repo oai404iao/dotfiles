@@ -1,6 +1,7 @@
 # frontend MEMORY
 
-> Role-level operational learnings and pitfalls for `frontend`. Maintained by `curator` from verified `memory_note` proposals. Keep project-specific facts in `memory/projects/`.
+> `curator` records `frontend` lessons and pitfalls from verified `memory_note` proposals. Project facts belong in `memory/projects/`.
 
 ## Learned Patterns
-- New web apps default to `shadcn/ui + Vite + React + TypeScript`; single-page demos use whatever fits.
+
+- For new web apps, default to `shadcn/ui + Vite + React + TypeScript`. Single-page demos can use any suitable stack.

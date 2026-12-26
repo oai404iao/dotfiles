@@ -1,7 +1,8 @@
 # reviewer MEMORY
 
-> Role-level operational learnings and pitfalls for `reviewer`. Maintained by `curator` from verified `memory_note` proposals. Keep project-specific facts in `memory/projects/`.
+> `curator` records `reviewer` lessons and pitfalls from verified `memory_note` proposals. Project facts belong in `memory/projects/`.
 
 ## Learned Patterns
-- When reviewing GPT (`sol`/`astra`) output, check specifically for unrequested retry/lease state machines, broad `try/catch` error swallowing, and `if/else` branching inside tests.
-- For LLM semantic extraction, validate output structure and types rather than literal substring presence.
+
+- In GPT output from `sol` or `astra`, look for unrequested retry or lease state machines, broad `try/catch` blocks that swallow errors, and `if/else` branches in tests.
+- For LLM semantic extraction, validate the output structure and types instead of looking for literal substrings.

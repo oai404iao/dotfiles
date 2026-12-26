@@ -1,6 +1,7 @@
 # scout MEMORY
 
-> Role-level operational learnings and pitfalls for `scout`. Maintained by `curator` from verified `memory_note` proposals. Keep project-specific facts in `memory/projects/`.
+> `curator` records `scout` lessons and pitfalls from verified `memory_note` proposals. Project facts belong in `memory/projects/`.
 
 ## Learned Patterns
-- Always distinguish directly observed outputs/files from inferred behavior in findings reports.
+
+- In every report, separate what you saw in files and command output from what you inferred about behavior.
