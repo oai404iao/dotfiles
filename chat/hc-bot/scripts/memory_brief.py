@@ -7,7 +7,19 @@ from memory_markdown import PAUSED, PREFERENCES, PRIVATE, ROOT, TOPICS
 LIMIT = 4000
 START = '【只读记忆地图】'
 END = '【记忆地图结束】'
-CORE = ('回复语言', '先设计时何时停下', '长期记忆保留什么', '验收门槛', '部署服务的访问范围')
+RETENTION = '长期记忆保留什么'
+CORE = ('回复语言', '先设计时何时停下', RETENTION, '验收门槛', '部署服务的访问范围')
+
+
+def preference(page, title):
+    matches = [s for s in page.sections if s.title == title] if page else []
+    if len(matches) != 1 or matches[0].has_children:
+        return None
+    section = matches[0]
+    body = '\n'.join(section.lines[1:]).strip()
+    if (0 < len(body) <= 400 and not PRIVATE.search(' '.join(section.lines))
+            and not re.search(r'(?m)^\s*(?:```|~~~|<!--|>|\|)', body)):
+        return body
 
 
 def names(page):
@@ -36,14 +48,8 @@ def brief(memory):
     prefs = memory.read(PREFERENCES, worker=True)
     if prefs:
         for title in CORE:
-            matches = [s for s in prefs.sections if s.title == title]
-            if len(matches) != 1 or matches[0].has_children:
-                continue
-            s = matches[0]
-            body = '\n'.join(s.lines[1:]).strip()
-            if (0 < len(body) <= 400 and not PRIVATE.search(' '.join(s.lines))
-                    and not re.search(r'(?m)^\s*(?:```|~~~|<!--|>|\|)', body)):
-                lines.append(f'{s.title}：{body}')
+            if body := preference(prefs, title):
+                lines.append(f'{title}：{body}')
     else:
         lines.append('用户偏好不可用，请 Router 核对。')
     paths = [PREFERENCES] + [p.relative_to(ROOT) for d in TOPICS

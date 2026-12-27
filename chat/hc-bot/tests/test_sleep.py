@@ -29,6 +29,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(retro.agy_history, 'AGY_CONV_DIR', tmp_path / 'agy')
     monkeypatch.setattr(retro, 'SESSION_INDEX_PATH', tmp_path / 'session-index.jsonl')
     (tmp_path / 'pi').mkdir()
+    prefs = tmp_path / memory_markdown.PREFERENCES
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text('## 长期记忆保留什么\n只记下次需要的站点归属。\n')
     (local / 'cron.json').write_text(json.dumps(dict(last_success=START, pending={'until': '2026-01-10T00:00Z'})))
 
 
@@ -128,6 +131,31 @@ def test_failed_merge_reuses_pending_and_defers_it_while_source_active():
     assert code == 0
     assert inputs == {'S1': {'E1': ['input', 'Correction']}}
     assert merge[key]['sources'][0]['pos'] == 2
+    assert not state()['pending']
+
+
+def test_current_retention_reaches_reader_and_old_pending_without_rereading(tmp_path):
+    session('old', 't1', message('这次导出用 UTC'))
+    item = dict(claim='导出用 UTC', scope='所有导出', refs=['E1'])
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [item]}, {})
+    key, = state()['pending']
+    prefs = tmp_path / memory_markdown.PREFERENCES
+    prefs.write_text('## 长期记忆保留什么\n只留跨季沿用的决定。\n## 其他\n无关内容\n')
+    session('new', 't2', message('这次导出用当地时间'))
+    prompts = []
+    answers = iter([{'S1': []}, {key: 'skip'}])
+
+    def model(text, *, router=False):
+        prompts.append((router, text))
+        return next(answers)
+
+    assert sleep.run(datetime.now(timezone.utc), set(), model) == 0
+    assert [router for router, _ in prompts] == [False, True]
+    for _, text in prompts:
+        assert '只留跨季沿用的决定。' in text and '无关内容' not in text
+    assert 'UTC' not in prompts[0][1]
+    assert key in json.loads(prompts[1][1].splitlines()[-1])
     assert not state()['pending']
 
 
@@ -244,11 +272,11 @@ def test_resolved_scope_stays_excluded_on_replay():
 
 def test_drafts_rechecked_only_when_target_changes(tmp_path):
     drafts = sleep.LOCAL / 'memory-drafts.md'
-    drafts.write_text('memory/user/preferences.md#日志')
+    drafts.write_text('memory/knowledge/logs.md#日志')
     drafts.chmod(0o600)
     assert execute({'drafts': 'draft'}) == (0, [{'drafts': {'recheck': True}}])
     assert execute() == (0, [])
-    target = tmp_path / 'memory/user/preferences.md'
+    target = tmp_path / 'memory/knowledge/logs.md'
     target.parent.mkdir(parents=True)
     target.write_text('新版本')
     sleep.git(tmp_path, 'init', '-q')
