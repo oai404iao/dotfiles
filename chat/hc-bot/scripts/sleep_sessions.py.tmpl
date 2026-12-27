@@ -45,7 +45,7 @@ def locations():
 
 def stamp(path):
     paths = [path]
-    if path.suffix == '.db' and (wal := Path(str(path) + '-wal')).exists():
+    if path.suffix == '.db' and (wal := path.with_suffix('.db-wal')).exists():
         paths.append(wal)
     return [p.stat().st_mtime_ns for p in paths]
 

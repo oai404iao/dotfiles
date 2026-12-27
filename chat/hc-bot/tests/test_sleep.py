@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import memory_markdown
 import sleep
 import sleep_issues
-from sleep_sessions import retro
+from sleep_sessions import retro, stamp
 
 START = '2026-01-01T00:00:00Z'
 TASK = 'task-' + 'a' * 32
@@ -59,6 +59,14 @@ def execute(*answers, busy=()):
 
 def state():
     return json.loads(sleep.STATE.read_text())
+
+
+def test_agy_session_detects_uncheckpointed_changes(tmp_path):
+    db = tmp_path / 'session.db'
+    db.touch()
+    before = stamp(db)
+    (tmp_path / 'session.db-wal').touch()
+    assert stamp(db) != before
 
 
 def test_new_session_and_parallel_router_do_not_share_progress():
