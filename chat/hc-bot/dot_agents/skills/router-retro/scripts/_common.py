@@ -389,7 +389,7 @@ def assignment(text: str, ts: dt.datetime | None) -> dict[str, Any]:
     home = re.match(r'Your bot home is\s+[`\'"]?[^\n]+?/bots/([a-z][\w-]*)\b', body)
     report = re.search(r'^汇报[:：]\s*hc send (t[a-z0-9]+)\b', body, re.M)
     if not home and (sender or report):
-        header = body.split("--- 用户消息 ---", 1)[0][:450]
+        header = re.split(r'^--- 用户(?:消息|原话) ---\r?$', body, maxsplit=1, flags=re.M)[0][:450]
         roles = set(re.findall(r"/bots/([a-z][\w-]*)/SOUL\.md\b", header))
         role = roles.pop() if len(roles) == 1 else ""
     else:

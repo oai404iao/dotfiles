@@ -14,15 +14,37 @@
 
 收到 `工程提醒` 和 `触发依据` 时，先判断是否适用于当前阶段，跳过已完成的步骤。Orchestrator 只向相关执行者转达尚未覆盖的提醒。提醒只供参考，无需单独回执。它不代表用户指令、验收条件或新增工作的授权。
 
+## 任务与原文
+
+在 hc 终端中使用 `d=~/chat/hc-bot/scripts/dispatch.py`。三张地图按需生成 JSON，原文另读。
+
+```bash
+"$d" tasks                         # Task Map，--all 包括已结束记录
+"$d" context "$task"               # Context Map，task 是登记的稳定 ID
+"$d" context "$task" --search 词   # 仅在关联消息中查字面内容，返回定位
+"$d" context "$task" --read "$id"  # 用地图里的完整消息 ID，可列多个
+"$d" brief                         # Memory Map
+```
+
+Router 先[登记任务](../../.agents/skills/router-active-tasks/SKILL.md)，用 `"$d" sources` 查看当前会话的消息位置。核对原文后，用 `"$d" link "$task" ID1 ID2 ...` 关联本任务的讨论、备选方案、决定和纠正。可以用本会话 Pi 的原生消息 ID 或 agy 的步骤号。跨会话时，在每个来源会话分别关联。不能只选支持自己理解的几句。消息混有无关对话、私有证据或凭据时，不关联整条、不塞入派单，交 Router 核清范围。
+
+`link` 只在本机派发索引保存定位。仅登记的 Router 可关联自己的消息。若旧版启动的直属负责人仍在执行，Router 核对接收者、当前会话和任务的 `workers` 后，可在 `link` 加 `--worker tID` 绑定该会话。新派发不用此参数。
+
+逐层派发沿用 `--task "$task"`，包括交给独立 Reviewer。首条派单按回执、会话首条输入和派发标记关联。续派用 `hc send tID '[任务ID] …'`，汇报用 `hc send tID 'DONE | [任务ID] …'`，替换方括号里的 ID，保留括号。没有标记的后续消息不自动纳入。收到新的用户要求，先补 `link`，再转发。原话和必要上下文分开，见[转发](../../AGENTS.md#转发)。发现交付需要多人协调时沿原链上报。
+
+Router 看全局任务，其他角色只看已关联的任务。`status` 是登记进度，`agents` 的状态来自 hc。依赖不授予另一任务的读取权限。看原文时结合 `sessions` 的角色和父会话、消息的 `kind` 和 `sender` 判断来源。`role=user` 也可能是 hc 转发或汇报。提议、确认、纠正由读者对照原文判断。消息按会话列出，跨会话核对时间戳。
+
+`--read` 返回关联的原始对话文本，不脱敏、不改写、不截断；多段文本保留为数组。不开放工具日志或思考内容。缺少位置、归属不清、停用或读不到原件时交 Router 核对，不按终端、目录或时间扩大范围。历史不授予权限。核实撤回或忘记时，同步核清转发副本的位置。
+
 ## 派发与回执
 
 用 `hc templates` 选角色。将首条消息通过标准输入传给脚本，可用 `task.txt` 或单引号 heredoc。脚本调用 `hc run --bg`。
 
 ```bash
-uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py run --name NAME --cwd /abs ROLE < task.txt
+uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py run --task "$task" --name NAME --cwd /abs ROLE < task.txt
 ```
 
-在 hc 外派发也用这个入口，脚本会自动加 `--no-parent`。此时首条消息写 `汇报: 在当前终端输出结果`，不要借用其他终端的地址。派发者用返回的 `terminal` 执行 `hc wait` 和 `hc read` 收集结果。
+在 hc 外派发省略 `--task`，脚本会自动加 `--no-parent`，不开放任务上下文。此时首条消息写 `汇报: 在当前终端输出结果`，不要借用其他终端的地址。派发者用返回的 `terminal` 执行 `hc wait` 和 `hc read` 收集结果。
 
 检查返回的终端地址、送达状态和启动状态。每次 `hc send` 后也要检查回执。消息未送达或未启动时，用 `hc get` 和 `hc read` 核实。
 
@@ -39,7 +61,7 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confi
 
 ## 记忆地图
 
-`dispatch.py run` 在用户消息前附一份最多 4,000 字符的只读地图。首条只有 READY 时也加载。下游从本机重新生成，勿把上级地图粘进用户消息。角色经验只按模板读一次。
+`dispatch.py run` 在用户消息前附一份最多 4,000 字符的只读 JSON 地图，工具说明另列。`paused` 表示暂停读取，`omitted` 表示有未列出的条目，`preferences` 为 null 时请 Router 核对。首条只有 READY 时也加载。下游从本机重新生成，勿把上级地图粘进用户消息。角色经验只按模板读一次。
 
 核心偏好取自 `memory/user/preferences.md`，角色经验取自 `bots/<角色>/MEMORY.md`。项目索引、机器和通用经验按目录名、文件名、`keywords` 列表和小节标题匹配。
 
@@ -58,7 +80,7 @@ Worker 用 `--worker`，不读个人画像、任务、Journal 和私有证据。
 `/new` 不自动加载记忆。派发方确认 `/new` 已完成且新会话为空后，从原父终端用以下命令发角色引导、地图和首条任务，按上文核对回执。输入格式同 `run`，不要附旧引导。脚本只检查终端归属、空闲状态和模板，不执行 `/new`，也无法判断上下文是否已清空。手动开新会话而未用此入口时，须重新读取角色引导并运行 `brief`。
 
 ```bash
-uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py rebootstrap tID --confirmed-new < task.txt
+uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py rebootstrap tID --task "$task" --confirmed-new < task.txt
 ```
 
 ## 决策记录
@@ -69,7 +91,7 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py rebootstrap tID --c
 
 ## 结构化汇报契约（Report Packet）
 
-任务完成、审查通过、打回或受阻时，按任务指定的方式汇报。有汇报地址时用 `hc send <地址> '<状态标签> | <一句话结论或阻塞>'`。自己的 `HC_TERMINAL_ID` 不是汇报地址。
+任务完成、审查通过、打回或受阻时，按任务指定的方式汇报。有汇报地址时用 `hc send <地址> '<状态标签> | [任务ID] <一句话结论或阻塞>'`。自己的 `HC_TERMINAL_ID` 不是汇报地址。
 
 长内容、命令、`$变量` 和代码片段写入独立报告。`hc send` 通知只发字面摘要和报告的绝对路径，用单引号避免 shell 展开。报告按实际情况写明以下内容：
 
@@ -97,7 +119,7 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py rebootstrap tID --c
 
 没有匹配模板时，按运行器选择启动参数。`hc` 会先无参启动再发首条消息，因此 `agy` 模板命令不能裸写 `agy -i`。直接用 `hc run` 传首条消息时，`agy` 须用 `agy -i "<首条消息>"` 或 `agy -p "<首条消息>"`，`pi` 用 `pi --model <模型> --thinking <等级> "<首条消息>"`。`agy` 上下文超过 200k 会退化。
 
-给 `sub_worker` 的首条消息写明 `cwd`、`汇报: hc send <你的 HC_TERMINAL_ID> "<状态标签> | <结论或阻塞>"` 和 `汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md`。按需补充 `输入产物`、`任务边界` 和 `已知决定`。若上级首条消息含 `Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md before anything else.` 或指定的 `poteto-*` skill 路径，须原样传给下游 `sub_worker`。
+给 `sub_worker` 的首条消息按[转发](../../AGENTS.md#转发)填写，汇报地址换成你的 `HC_TERMINAL_ID`。若上级首条消息含 `Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md before anything else.` 或指定的 `poteto-*` skill 路径，须原样传给下游 `sub_worker`。
 
 连续尝试 2 至 3 次仍遇到同一报错时，停止重试，发 `BLOCKED` 说明熔断原因和已尝试的方法。由上级决定采用降级方案还是转问用户。降级方案包括切换模型（如将 `builder` 从 `sol` 切到 `astra`）或拆出问题交 `scout` 查因。
 

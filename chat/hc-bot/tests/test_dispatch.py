@@ -1,6 +1,7 @@
 import datetime
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -29,7 +30,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     folder = tmp_path / 'scripts'
     folder.mkdir()
-    for name in ('dispatch.py', 'memory_brief.py', 'memory_markdown.py', 'memory_status.py'):
+    for name in ('dispatch.py', 'memory_brief.py', 'memory_markdown.py', 'memory_status.py', 'sleep_issues.py'):
         shutil.copy(SCRIPT.with_name(name), folder)
     Path('memory/user').mkdir(parents=True)
     Path('memory/user/preferences.md').write_text(
@@ -198,7 +199,7 @@ def test_router_preview_and_cwd_role_handoff(home):
     Path('bots/builder/MEMORY.md').write_text('## Learned Patterns\n- 只供开发者参考\n')
     router = invoke('brief', 'repo_name', 'ASR').stdout
     assert '默认简体中文' in router and '只读实例' not in router
-    assert 'asr.md：语音识别' in router and '细节不自动传递' not in router
+    assert json.loads(router)['pages']['memory/projects/sample/asr.md'] == ['语音识别'] and '细节不自动传递' not in router
     assert '只供开发者参考' not in router
     assert not Path('calls').exists()
     Path('memory/user/preferences.md').write_text('## 回复语言\n刚更新\n')
@@ -234,10 +235,10 @@ def test_brief_does_not_copy_private_material_or_follow_links(home):
     )
     preview = invoke('brief', 'linked', 'box', 'profile').stdout
     assert 'box.md' in preview and '机器备注' not in preview and '不要复制' not in preview
-    assert '历史记录不授予权限' in preview
+    assert '历史记录不授予权限' not in preview and not json.loads(preview)['paused']
     Path('.local/sleep-issues').mkdir()
     Path('.local/sleep-issues/forget-test.json').touch()
-    assert 'box.md' not in invoke('brief', 'box').stdout
+    assert json.loads(invoke('brief', 'box').stdout) == {'paused': True}
 
 
 def test_brief_budget_never_truncates_task(home):
@@ -264,7 +265,7 @@ def test_ready_map_is_independent_of_task_and_cwd(home):
     assert '密钥' not in preview and '内部端口' not in preview and 'ALMA_SERVER' not in preview
     assert invoke('brief', '--cwd', '/other', 'ai-amd').stdout == preview
     assert 'unsent' in invoke(*RUN, task='READY').stdout
-    assert calls()[-1][-1] == preview + '\nREADY'
+    assert preview in calls()[-1][-1] and calls()[-1][-1].endswith('\nREADY')
 
 
 def test_rebootstrap_uses_verified_role_and_fresh_map(home):
@@ -315,7 +316,7 @@ def test_preference_with_child_conditions_is_navigation_only(home):
         '# 用户偏好\n## 回复语言\n默认简体中文。\n### 例外\n发给访客的信要用英文。\n## 验收门槛\n直接验收。\n')
     preview = invoke('brief').stdout
     assert '回复语言' in preview and '默认简体中文。' not in preview
-    assert '验收门槛：直接验收。' in preview
+    assert json.loads(preview)['preferences'] == {'验收门槛': '直接验收。'}
 
 
 def test_large_map_keeps_whole_sections_or_points_to_source(home):
@@ -327,11 +328,11 @@ def test_large_map_keeps_whole_sections_or_points_to_source(home):
     result = invoke('brief').stdout
     assert '回复语言' in result and '验收门槛' in result
     assert '不要拆开' not in result and '不要单摘' not in result
-    assert 'long.md：大页' in result and '正文' not in result
+    assert json.loads(result)['pages']['memory/knowledge/long.md'] == ['大页'] and '正文' not in result
     for i in range(140):
         (directory / f'another-topic-{i}.md').write_text('# 其他主题\n')
     result = invoke('brief').stdout
-    assert len(result.rstrip()) <= 4000 and '省略' in result and '--list' in result
+    assert len(result.rstrip()) <= 4000 and json.loads(result)['omitted']
 
 
 def test_forwarded_ready_without_user_delimiter(home):
@@ -343,3 +344,131 @@ def test_forwarded_ready_without_user_delimiter(home):
     refreshed = calls()[-1][-1]
     assert refreshed.count('【只读记忆地图】') == 1 and refreshed.endswith('READY')
     assert '新语言' in refreshed and '默认简体中文' not in refreshed
+
+
+@pytest.fixture
+def task_home(home, monkeypatch):
+    for name in ('task_context.py', 'sleep_sessions.py'):
+        shutil.copy(SCRIPT.with_name(name), 'scripts')
+    retro = Path('.agents/skills/router-retro/scripts')
+    shutil.copytree(SCRIPT.parents[1] / retro, retro, ignore=shutil.ignore_patterns('__pycache__'))
+    Path('.local/state/hc-bot').mkdir(parents=True)
+    Path('.local/state/pi/agent/sessions').mkdir(parents=True)
+    Path('.local/tasks').mkdir()
+    for task in ('alpha', 'beta'):
+        Path(f'.local/tasks/{task}.md').write_text(
+            f'---\nid: {task}\nrouter: t1\nworkers: [t7]\nstatus: working\n---\n# {task}\nprivate note\n')
+    Path('ls').write_text(json.dumps({'terminals': [
+        dict(address='t1', state='live', parent=None, template=None),
+        dict(address='t7', state='live', parent='t1', template='builder', status='working'),
+        dict(address='t8', state='live', parent='t7', template='builder', status='idle')]}))
+    Path('run').write_text(json.dumps(dict(TERM, first_message={'sent': True, 'started': True})))
+    register('root', 't1', '', '', [('m1', 'user', '  原文\r\n' + '长' * 5000), ('m2', 'assistant', '建议'),
+                                    ('m3', 'user', '无关'), ('m4', 'user', '纠正 token=example'),
+                                    ('m5', 'user', '<hc from="t7">DONE | [alpha] ready</hc>')])
+    monkeypatch.delenv('PI_SESSION_FILE', raising=False)
+    monkeypatch.setenv('PI_SESSION_ID', 'root')
+    with Path('.local/state/hc-bot/session-index.jsonl').open('a') as index:
+        print(json.dumps(dict(terminal='t1', session_id='missing', harness='pi')), file=index)
+
+
+def register(sid, terminal, parent, role, messages):
+    with Path('.local/state/hc-bot/session-index.jsonl').open('a') as index:
+        print(json.dumps(dict(terminal=terminal, parent=parent, role=role, session_id=sid, harness='pi')), file=index)
+    with Path(f'.local/state/pi/agent/sessions/{sid}.jsonl').open('w') as stream:
+        print(json.dumps(dict(type='session', id=sid)), file=stream)
+        for mid, author, text in messages:
+            print(json.dumps(dict(type='message', id=mid, message=dict(role=author, content=[dict(type='text', text=text)]))), file=stream)
+
+
+def test_context_follows_scoped_dispatches_not_terminals(task_home, monkeypatch):
+    assert invoke('link', 'alpha', 'm1', 'm2').returncode == 0
+    assert invoke('link', 'alpha', 'm4').returncode == 0
+    assert invoke(*RUN, '--task', 'alpha', task='--- 用户原话 ---\n纠正').returncode == 0
+    handoff = calls()[-1][-1]
+    assert '无关' not in handoff and '长长' not in handoff and 'example' not in handoff
+    register('lead', 't7', 't1', 'builder', [('f1', 'user', f'<hc from="t1">{handoff}</hc>'),
+                                          ('f2', 'user', '<hc from="t1">[beta] another task</hc>')])
+    monkeypatch.setenv('HC_TERMINAL_ID', 't7'); monkeypatch.setenv('PI_SESSION_ID', 'lead')
+    Path('run').write_text(json.dumps(dict(TERM, parent='t7', address='t8', first_message={'sent': True})))
+    assert invoke(*RUN, '--task', 'alpha', task='READY').returncode == 0
+    child = calls()[-1][-1]
+    register('review', 't8', 't7', 'builder', [('g1', 'user', f'<hc from="t7">{child}</hc>')])
+    monkeypatch.setenv('HC_TERMINAL_ID', 't8'); monkeypatch.setenv('PI_SESSION_ID', 'review')
+    tasks = json.loads(invoke('tasks').stdout)['tasks']
+    assert [t['id'] for t in tasks] == ['alpha']
+    assert [a['status'] for a in tasks[0]['agents']] == ['working', 'idle']
+    result = invoke('context', 'alpha')
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data['sessions'][-1]['parent'] == 'pi:lead'
+    assert [m['kind'] for m in data['messages']] == ['user', 'assistant', 'user', 'report', 'forward', 'forward']
+    assert '原文' not in result.stdout and 'example' not in str(records())
+    assert json.loads(invoke('context', 'alpha', '--search', '纠正').stdout)['messages'][0]['id'] == 'pi:root:m4'
+    read = json.loads(invoke('context', 'alpha', '--read', 'pi:root:m1', 'pi:root:m4').stdout)
+    assert [m['content'] for m in read['messages']] == ['  原文\r\n' + '长' * 5000, '纠正 token=example']
+    assert invoke('context', 'alpha', '--read', 'pi:root:m3').returncode != 0
+    assert invoke('context', 'beta').returncode != 0
+    assert invoke('sources').returncode != 0
+    register('fresh', 't8', 't7', 'builder', [('other', 'user', 'unrelated')])
+    monkeypatch.setenv('PI_SESSION_ID', 'fresh')
+    assert invoke('context', 'alpha').returncode != 0
+
+
+def test_link_and_read_recheck_privacy(task_home, monkeypatch):
+    register('legacy', 't7', 't1', 'builder', [('f1', 'user', 'another task')])
+    assert invoke('link', 'alpha', 'm1', 'missing').returncode != 0
+    assert invoke('link', 'alpha', 'm2', 'm4', '--worker', 't7').returncode == 0
+    assert len(records()) == 1
+    monkeypatch.setenv('HC_TERMINAL_ID', 't7'); monkeypatch.setenv('PI_SESSION_ID', 'legacy')
+    assert invoke('context', 'alpha', '--read', 'pi:root:m4').returncode == 0
+    assert invoke('context', 'alpha', '--read', 'pi:legacy:f1').returncode != 0
+    resolved = Path('.local/sleep-issues/resolved')
+    resolved.mkdir(parents=True)
+    (resolved / 'forgot.json').write_text('{"sources":[{"session":"pi:root","pos":5}]}')
+    assert invoke('context', 'alpha', '--read', 'pi:root:m4').returncode != 0
+    assert invoke('context', 'alpha', '--read', 'pi:root:m2').returncode == 0
+    Path('.local/tasks/withdrawn.md').write_text('# 撤回待处理：范围\n待处理原文位置：.local/tasks/alpha.md\n')
+    assert invoke('context', 'alpha').returncode != 0
+    (resolved.parent / 'forget-pending.json').touch()
+    assert invoke('context', 'alpha').returncode != 0
+    assert invoke('tasks').returncode != 0
+
+
+def test_link_binds_resumed_worker_not_last_distinct_session(task_home, monkeypatch):
+    register('a', 't7', 't1', 'builder', [])
+    register('b', 't7', 't1', 'builder', [])
+    register('a', 't7', 't1', 'builder', [])
+    linked = invoke('link', 'alpha', 'm2', '--worker', 't7')
+    assert json.loads(linked.stdout)['participant'] == 'pi:a'
+    monkeypatch.setenv('HC_TERMINAL_ID', 't7')
+    monkeypatch.setenv('PI_SESSION_ID', 'a')
+    assert invoke('context', 'alpha', '--read', 'pi:root:m2').returncode == 0
+    monkeypatch.setenv('PI_SESSION_ID', 'b')
+    assert invoke('context', 'alpha', '--read', 'pi:root:m2').returncode != 0
+
+
+def test_agy_native_step_is_not_a_pi_line(task_home, monkeypatch):
+    monkeypatch.delenv('PI_SESSION_ID')
+    directory = Path('.gemini/antigravity-cli/conversations')
+    directory.mkdir(parents=True)
+    db = sqlite3.connect(directory / 'dialogue.db')
+    db.executescript('''
+        CREATE TABLE trajectory_meta (cascade_id TEXT);
+        INSERT INTO trajectory_meta VALUES ('dialogue');
+        CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER,
+                            metadata BLOB, step_payload BLOB, error_details BLOB);
+    ''')
+    db.execute('INSERT INTO steps (idx,step_type,status,step_payload) VALUES (7,14,3,?)',
+               (b'\x9a\x01\x07\x12\x05 abc ',))
+    db.commit()
+    db.close()
+    with Path('.local/state/hc-bot/session-index.jsonl').open('a') as index:
+        for sid in ('dialogue', 'other', 'dialogue'):
+            print(json.dumps(dict(terminal='t1', session_id=sid, harness='agy')), file=index)
+    assert invoke('link', 'alpha', '7').returncode == 0
+    result = invoke('context', 'alpha', '--read', 'agy:dialogue:7')
+    assert json.loads(result.stdout)['messages'][0]['content'] == ' abc '
+    with Path('.local/state/hc-bot/session-index.jsonl').open('a') as index:
+        print(json.dumps(dict(terminal='t1', session_id='missing', harness='agy')), file=index)
+    assert invoke('context', 'alpha', '--read', 'agy:dialogue:7').returncode != 0

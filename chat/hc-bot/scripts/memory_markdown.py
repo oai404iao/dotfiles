@@ -18,7 +18,7 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 PRIVATE = re.compile(
     r'授权|权限|获准|免密|凭据|凭证|密码|令牌|密钥|私钥|待核实|撤回|忘记|保密|隐私|口令|'
     r'password|secret|token|api[ _-]?key|bearer|credentials?|auth\.json|://[^/\s]+@|'
-    r'private key|\bsk-[A-Za-z0-9]|[A-Za-z0-9_+=-]{40,}|[\x00-\x1f]|--- 用户消息 ---|</?hc\b|【.*记忆.*】',
+    r'private key|\bsk-[A-Za-z0-9]|[A-Za-z0-9_+=-]{40,}|[\x00-\x1f]|--- 用户(?:消息|原话) ---|</?hc\b|【.*记忆.*】',
     re.I,
 )
 SECRET = re.compile(r'(?:密码|密钥|令牌|password|secret|token|api[ _-]?key)\s*[:=：]|bearer\s+\S+|sk-[a-z0-9]{12,}', re.I)

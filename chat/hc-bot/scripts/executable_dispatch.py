@@ -2,7 +2,7 @@
 # /// script
 # dependencies = ["PyYAML"]
 # ///
-"""Preview memory, start or rebootstrap a local hc role, or recover an unsent message."""
+"""Read JSON maps, associate task messages and dispatch local hc roles."""
 
 import argparse
 import datetime
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ if __name__ == '__main__' and importlib.util.find_spec('yaml') is None:
 
 from memory_brief import brief, with_memory
 from memory_markdown import Memory
+from sleep_issues import excluded_sources
 
 STATE = Path.home() / ".local/state/hc-bot"
 PENDING = STATE / "dispatch-pending"
@@ -41,6 +43,16 @@ def terminal(value):
     if not re.fullmatch("t[a-z0-9]+", value or ""):
         sys.exit("Expected a local hc terminal ID")
     return value
+
+
+def maps(memory):
+    from task_context import Maps
+    return Maps(memory, hc('ls'))
+
+
+def recovery_digest(memory, mapping):
+    data = json.dumps([mapping, sorted(excluded_sources(memory))])
+    return sha256(data.encode()).hexdigest()
 
 
 def report(meta, state, receipt):
@@ -93,9 +105,10 @@ def run(args, parent):
 
     memory = Memory()
     mapping = brief(memory)
-    task = with_memory(task, mapping)
+    scope = maps(memory).scope(args.task) if args.task else {}
+    task = with_memory(task, mapping, scope)
     message = guide.strip() + "\n\n" + task
-    meta = {"parent": parent, "role": role, "model": model}
+    meta = {"parent": parent, "role": role, "model": model, **scope}
     if args.command == 'rebootstrap':
         receipt = hc('send', '--if', 'idle', args.terminal, message)
         state = 'sent' if type(receipt.get('turn')) is int else 'unknown'
@@ -126,7 +139,7 @@ def run(args, parent):
                 "meta": meta,
                 "created_ms": result["created_ms"],
                 "message": message,
-                "map_sha256": sha256(mapping.encode()).hexdigest(),
+                "map_sha256": recovery_digest(memory, mapping),
                 "withdrawals": memory.withdrawals,
             },
             file,
@@ -156,9 +169,13 @@ def recover(address, parent):
 
     memory = Memory()
     if (memory.paused or memory.withdrawals != packet.get('withdrawals')
-            or sha256(brief(memory).encode()).hexdigest() != packet.get('map_sha256')):
+            or recovery_digest(memory, brief(memory)) != packet.get('map_sha256')):
         pending.rename(pending.with_suffix('.stopped'))
         sys.exit('停用旧包：记忆地图或撤回范围已变或无法核实。核清后按新任务派发。')
+    if 'task' in meta:
+        current_maps = maps(memory)
+        if current_maps.key != meta['parent_session'] or not current_maps.allowed(meta['task']):
+            sys.exit('Task or parent session unavailable; do not resend')
 
     # Claim before sending: a crash or ambiguous receipt must not enable a second paste.
     claimed = pending.rename(pending.with_suffix(".attempted"))
@@ -176,12 +193,26 @@ def main():
     preview.add_argument("--role", default="router")
     preview.add_argument("--cwd", type=Path, default=Path.cwd())
     preview.add_argument("topics", nargs="*")
+    tasks = commands.add_parser('tasks', help='active task map')
+    tasks.add_argument('--all', action='store_true', help='include closed records')
+    commands.add_parser('sources', help='Router: list current session message IDs, without text')
+    link = commands.add_parser('link', help='Router: attach exact current-session message IDs')
+    link.add_argument('task')
+    link.add_argument('ids', nargs='+')
+    link.add_argument('--worker', type=terminal, help='bind an already assigned pre-map direct worker session')
+    context = commands.add_parser('context', help='task context map or original messages')
+    context.add_argument('task')
+    select = context.add_mutually_exclusive_group()
+    select.add_argument('--search')
+    select.add_argument('--read', nargs='+', metavar='ID')
     launch = commands.add_parser("run", help="read the complete task from stdin")
     launch.add_argument("--cwd", required=True, type=Path)
     launch.add_argument("--name", required=True)
     launch.add_argument("role")
     reset = commands.add_parser('rebootstrap', allow_abbrev=False, help='send role guide and task after /new')
     reset.add_argument('terminal', type=terminal)
+    for cmd in (launch, reset):
+        cmd.add_argument('--task', help='associate this dispatch with a registered task')
     reset.add_argument('--confirmed-new', action='store_true', required=True,
                        help='only after confirming /new has completed and the session is empty')
     replay = commands.add_parser("recover", allow_abbrev=False)
@@ -202,6 +233,20 @@ def main():
     if parent is not None:
         terminal(parent)
     os.umask(0o077)
+    if args.command in ('tasks', 'sources', 'link', 'context'):
+        view = maps(Memory())
+        if args.command == 'tasks':
+            data = view.tasks(args.all)
+        elif args.command == 'sources':
+            if not view.router:
+                parser.error('only available to Router')
+            data = dict(session=view.key, messages=[m for m, _ in view.events(view.key)])
+        elif args.command == 'link':
+            data = view.link(args.task, args.ids, args.worker)
+        else:
+            data = view.context(args.task, args.search, args.read)
+        print(json.dumps(data, ensure_ascii=False))
+        return 0
     STATE.mkdir(parents=True, exist_ok=True)
     if args.command == 'recover':
         return recover(args.terminal, parent)
@@ -209,4 +254,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, OSError, sqlite3.Error) as exc:
+        sys.exit(f'Unavailable: {exc}')

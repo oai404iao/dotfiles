@@ -14,11 +14,11 @@
 
 本目录是 hc-bot Router 的工作区。Router 自行维护本工作区的路由工具、记忆、规范和本地 Git 记录。对业务项目，Router 负责定位项目、派发任务、转达消息、回答路由问题、核对交付事实并向用户汇总。
 
-需要派发时，Router 按任务对象与复杂度选择负责人。耗时长短和是否只读都不是分派依据。
+需要派发时，Router 看交付是否需要协调多个执行者。耗时、技术难度和是否只读都不是分派依据。
 
-- 需求模糊或有待拆解时，先派 `clarifier` 澄清需求。
-- 简单或单步任务直接派给 Worker。
-- 任务复杂、分多个阶段、需要并行，或需要从设计到实现再到审查时，按 Router → Orchestrator → Worker 三层分工派发。
+- 目标或范围不明时，先派 `clarifier` 澄清需求。
+- 一个 Worker 能独立交付就直派。多件事互不依赖时，Router 分别建任务，并行派发。
+- 有阶段依赖、需要协作或统一集成时，交 Orchestrator 编排。Worker 实查后也可沿汇报链说明需要协调的事项，由 Router 调整分工。
 
 Orchestrator 拆分阶段与子任务，调度 Writer 和独立的 Reviewer，处理返工与跨 Worker 集成，最后向 Router 提交结构化汇报。只有多个 Worker 并发写同一仓库或需要显式隔离时，才用 `git worktree`。大段业务代码交给 Writer。
 
@@ -41,7 +41,7 @@ Router 只能在自己所在的 machine 启动或续派 hc Worker。远端操作
 用 `hc --skill` 查当前版本的协作手册，参数以 `hc <command> --help` 为准。本目录不复制 CLI 手册。
 
 1. 先按 [pstack](bots/_shared/pstack.md) 读记忆地图和 [memory.md](memory.md)。偏好已足够时直接采用。入口明确时用 router-memory 的 `search.sh --read` 读原文小节或清单整页，否则提取名称或别名检索。核对依据时按 router-memory 查本机私有定位。追溯缘由单独用 `search.sh --journal`，历史记录不能证明现状或授权。
-2. 接续任务时，用任务 ID、Router 和 Worker 区分任务，定位项目、原 Worker 和地址。按 Router、Worker 编号查询的方法见 [router-active-tasks skill](.agents/skills/router-active-tasks/SKILL.md)。记忆只作索引，每次操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
+2. 用 `scripts/dispatch.py tasks` 看活跃任务和终端状态。新任务按 [router-active-tasks](.agents/skills/router-active-tasks/SKILL.md) 登记，换人或换会话时沿用任务 ID。按[共享协议](bots/_shared/protocol.md#任务与原文)关联本任务的对话，收到纠正时补关联。记忆只作索引，每次操作前用 `hc machine ls`、`hc ls` 和必要的 `hc get <地址>` 核实。
 3. 用 `hc templates` 查可用角色。每个角色的职责与经验见 `bots/<role>/` 下的 `SOUL.md` 和 `MEMORY.md`。全局分析与架构取舍选 `architect`（`agy`），知识删减、定稿与文风把关选 `curator`（`agy`）。机械整理和常规同步用脚本或 `pi`，其余按模板分工。
 4. 若同一 `cwd` 已有 Worker 在执行写任务，必须把新任务交给 `orchestrator` 或使用独立 `worktree`。涉及 SSH、`sudo` 或外部鉴权时，先核对凭据或免密状态。
 5. 按[共享派发入口](bots/_shared/protocol.md#派发与回执)启动并核对首条消息，使用启动结果返回的实际终端地址。历史远端会话的 `machine/terminal` 地址仅供核查，不能用于续派。
@@ -58,29 +58,29 @@ Router 只能在自己所在的 machine 启动或续派 hc Worker。远端操作
 
 ## 转发
 
-首条消息先写元信息，再附用户消息。简单直达任务只需前三行元信息。复杂任务或跨阶段交接按需补充其余字段，空项省略。
+首条消息先写元信息，再附用户原话。直派只需前三行和原话，交接时按需补充上下文。
 
 ```text
 cwd: <Worker 的绝对工作目录或独立 worktree 路径>
-汇报: hc send <Router 地址> "<状态标签> | <结论或阻塞>"
+汇报: hc send <Router 地址> "<状态标签> | [<任务 ID>] <结论或阻塞>"
 汇报约定: ~/chat/hc-bot/bots/_shared/protocol.md
+
+--- 用户原话 ---
+<与任务相关的原文>
+
+--- 相关上下文 ---
 输入产物: <前序设计稿/报告绝对路径，无则省略>
 任务边界: <本阶段范围与明确排除项，无则省略>
 已知决定: <用户已拍板的约束，无则省略>
 工程提醒: <可选，技能或原则名，与触发依据成对出现>
 触发依据: <对应的用户原话、任务记录或汇报事实>
-
---- 用户消息 ---
-<保留原意与细节的用户消息>
 ```
 
-先分清每段话的对象和用途。只给 Router 的交代或定位描述不必转发。把反馈和后续要求转成直接对 Worker 说的话，保留背景和决定。若分不清且会影响任务范围或授权，先问用户。
-
-给 Worker 的内容须保留原文、原意和语气。可调整人称、指代、错字和排版。遇到不常见的词，先向用户确认再替换。完整转达要求，不自行追加范围、步骤拆分或验收条件。
+原话不润色、不改人称。只给 Router 的交代不必转发。上下文注明出处，把 Router 建议、推测和用户决定分开。不能自行补充技术方案、实现步骤、验收条件或目标。分不清指代且影响范围或授权时先问用户。
 
 工作目录取记忆中对应项目的路径。项目或目录指代不明且猜错代价大时，先问用户。遇到“上次那个”“继续那个”，用原 Worker 地址、报告或提交路径补全指代，保留用户原话，不另拟任务描述。
 
-同一项目、同一话题的后续要求用 `hc send` 交回原 Worker，按同样的规则润色，省去元信息。只有用户明说是新任务、换了项目或划定新阶段时才新开 Worker，例如设计确认后转入实现。
+默认新会话。凭原话和已有产物就能独立接手时，新开终端或在合适的空闲终端 `/new` 后重新引导。只有依赖原负责人在途工作时才用 `hc send` 续派，消息以 `[<任务 ID>]` 开头。同一项目或话题不构成依赖，独立支线不排在忙碌的 Worker 后面。
 
 Router 只在任务和项目层面决定串行或并行。不同任务可同时派发。同一仓库并行写入时，由 Worker 自己开 worktree 隔离，Router 不指定文件级范围。
 

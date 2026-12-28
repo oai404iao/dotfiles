@@ -1,8 +1,9 @@
 """Build a bounded, task-independent map of the current checkout."""
 
+import json
 import re
 
-from memory_markdown import PAUSED, PREFERENCES, PRIVATE, ROOT, TOPICS
+from memory_markdown import PREFERENCES, PRIVATE, ROOT, TOPICS
 
 LIMIT = 4000
 START = '【只读记忆地图】'
@@ -34,51 +35,44 @@ def names(page):
             yield name
 
 
+def encode(data):
+    return json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+
+
 def brief(memory):
     if memory.paused:
-        return f'{START}\n{PAUSED}\n{END}'
-    lines = [
-        START,
-        '以当前指令为准。历史记录不授予权限，现状须实查，撤回和授权由 Router 核实。',
-        '先用完整偏好；别名只定位候选页，具体事实按需读原文。清单读整页，歧义先问。',
-        f'基准目录 {ROOT}，memory.md 为 Router 入口。用以下命令读取，勿绕过停用检查：',
-        f'{ROOT}/.agents/skills/router-memory/scripts/search.sh --worker --read 路径[#标题]',
-        '无明确入口时把 --read 路径换为 --show 关键词…，按名称或别名查；--list 列页。',
-    ]
+        return encode({'paused': True})
     prefs = memory.read(PREFERENCES, worker=True)
-    if prefs:
-        for title in CORE:
-            if body := preference(prefs, title):
-                lines.append(f'{title}：{body}')
-    else:
-        lines.append('用户偏好不可用，请 Router 核对。')
+    core = {title: body for title in CORE if (body := preference(prefs, title))}
+    pages = {}
+    data = dict(paused=False, preferences=core if prefs else None, pages=pages, omitted=False)
     paths = [PREFERENCES] + [p.relative_to(ROOT) for d in TOPICS
                             for p in sorted((ROOT / 'memory' / d).rglob('*.md'))]
-    entries = []
+    entries = {}
     for path in paths:
         page = prefs if path == PREFERENCES else memory.read(path, worker=True)
         if page:
-            entries.append((str(path), list(names(page))))
-
-    rows = [path + ('：' + labels[0] if labels else '') for path, labels in entries]
-    available = LIMIT - len('\n'.join([*lines, END]))
-    left = available - sum(len(row) + 1 for row in rows)
+            entries[str(path)] = list(names(page))
+            pages[str(path)] = []
+    left = LIMIT - len(encode(data))
     if left < 0:
-        rows = ['标题和别名已省略，用 --list 展开。', *(path for path, _ in entries)]
-        if sum(len(row) + 1 for row in rows) > available:
-            rows = ['省略各目录页名和别名，使用 --list 展开：memory/{user,infrastructure,projects,knowledge}/']
-    else:
-        for i, (_, labels) in enumerate(entries):
-            for name in labels[1:]:
-                if len(name) + 1 <= left:
-                    rows[i] += '、' + name
-                    left -= len(name) + 1
-    return '\n'.join([*lines, *rows, END])
+        return encode(dict(data, pages={}, omitted=True))
+    for labels in (slice(1), slice(1, None)):
+        for path, values in entries.items():
+            for name in values[labels]:
+                size = len(encode(name)) + bool(pages[path])
+                if size <= left:
+                    pages[path].append(name)
+                    left -= size
+                else:
+                    data['omitted'] = True
+    return encode(data)
 
 
-def with_memory(task, mapping):
-    block = re.compile(r'(?ms)^【只读记忆(摘要|地图)】\r?\n.*?^【记忆\1结束】\r?\n(?:\r?\n)?')
-    boundary = re.search(r'^--- 用户消息 ---\r?$', task, re.M)
+def with_memory(task, mapping, scope=None):
+    block = re.compile(r'(?ms)^【只读记忆(摘要|地图)】\r?\n.*?^【记忆\1结束】\r?\n'
+                       r'(?:【派发入口】\r?\n.*?^【入口结束】\r?\n)?(?:\r?\n)?')
+    boundary = re.search(r'^--- 用户(?:消息|原话) ---\r?$', task, re.M)
     if boundary:
         header, body = task[:boundary.start()], task[boundary.start():]
         header = block.sub('', header)
@@ -88,4 +82,10 @@ def with_memory(task, mapping):
         body = task[len(header):]
         if forwarded := block.match(body):
             body = body[forwarded.end():]
-    return header + mapping + '\n\n' + body
+    guide = [START, mapping, END, '【派发入口】',
+             '历史记录不授予权限。暂停、撤回或授权问题交 Router。别名只定位候选页，清单读整页。',
+             f'{ROOT}/.agents/skills/router-memory/scripts/search.sh --worker --read 路径[#标题]；也可 --show 关键词 或 --list。']
+    if scope:
+        guide += [f"Task: {scope['task']} {scope['dispatch']}",
+                  f"{ROOT}/scripts/dispatch.py context {scope['task']} [--search 词 | --read 消息ID…]；tasks 查任务。"]
+    return header + '\n'.join([*guide, '【入口结束】', '', body])

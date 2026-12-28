@@ -104,8 +104,11 @@ def create(args, directory):
         body = title_line('撤回待处理：' + args.object) + f'\n失效范围：{args.scope}\n待处理原文位置：{args.target}\n'
     else:
         task_id = 'task-' + uuid.uuid4().hex
-        meta = dict(id=task_id, type='active', router=args.router, workers=args.worker or [],
-                    status=args.status, keywords=args.keyword or [], verified=args.verified, source=args.source)
+        meta = dict(id=task_id, type='active', router=args.router, workers=args.workers or [],
+                    status=args.status, keywords=args.keywords or [], verified=args.verified, source=args.source)
+        for field in ('depends_on', 'artifacts'):
+            if values := getattr(args, field):
+                meta[field] = values
         body = edit_body('', args.title, args.body_file.read_text(encoding='utf-8') if args.body_file else '')
     path = directory / (task_id + '.md')
     with locked(path, directory / '.locks') as current:
@@ -123,8 +126,10 @@ def create(args, directory):
 def fields(parser, update=False):
     parser.add_argument('--title', required=not update)
     parser.add_argument('--router')
-    parser.add_argument('--worker', action='append')
-    parser.add_argument('--keyword', action='append')
+    parser.add_argument('--worker', dest='workers', action='append')
+    parser.add_argument('--keyword', dest='keywords', action='append')
+    parser.add_argument('--depends-on', action='append', type=identifier)
+    parser.add_argument('--artifact', dest='artifacts', action='append', type=nonempty)
     parser.add_argument('--status', choices=ACTIVE_STATUSES, default=None if update else 'pending')
     parser.add_argument('--source')
     parser.add_argument('--verified')
@@ -132,6 +137,8 @@ def fields(parser, update=False):
     if update:
         parser.add_argument('--clear-workers', action='store_true')
         parser.add_argument('--clear-keywords', action='store_true')
+        parser.add_argument('--clear-depends-on', action='store_true')
+        parser.add_argument('--clear-artifacts', action='store_true')
 
 
 def main():
@@ -198,12 +205,12 @@ def main():
         if args.command == 'status':
             meta['status'] = args.state
         else:
-            if args.clear_workers and args.worker or args.clear_keywords and args.keyword:
-                raise ValueError('cannot combine clear and replacement options')
             for field in ('router', 'status', 'source', 'verified'):
                 value = getattr(args, field)
                 if value is not None: meta[field] = value
-            for field, value, clear in (('workers', args.worker, args.clear_workers), ('keywords', args.keyword, args.clear_keywords)):
+            for field in ('workers', 'keywords', 'depends_on', 'artifacts'):
+                value, clear = getattr(args, field), getattr(args, 'clear_' + field)
+                if clear and value: raise ValueError('cannot combine clear and replacement options')
                 if clear: meta[field] = []
                 elif value is not None: meta[field] = value
             content = args.body_file.read_text(encoding='utf-8') if args.body_file is not None else None

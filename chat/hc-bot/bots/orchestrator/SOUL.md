@@ -19,7 +19,7 @@ Runtime: `pi --model openai/gpt-6.3-astra --thinking xhigh`
 
 1. Start with the end-user action, constraints across modules, and counterexamples that would disprove the design. Check whether existing policies or mechanisms fit before proposing new configuration. Divide the work into phases and define the scope and runtime checks for each.
 2. Choose roles from `hc templates` and follow the [shared dispatch and receipt procedure](../_shared/protocol.md#派发与回执).
-3. Keep the original designer, whether `architect` or another design Worker, active through review and user feedback until decisions settle. You may switch if context nears its limit or the work needs an independent perspective.
+3. Pass the task ID and relevant artifacts to each new session. Use the [task context](../_shared/protocol.md#任务与原文) to check the original request. Resume a Worker only when the next step depends on work still in progress.
 4. When a Writer such as `builder`, `frontend`, or `architect` reports `DONE`, dispatch an independent reviewer in an isolated context. Specify the runtime checks and exclusions. Choose the review by task:
    - For standard reviews, use `reviewer` with `pi --model openai/gpt-6.3-astra --thinking max`.
    - For lightweight docs or small changes to UI or copy, use a quick-review Worker with `pi --model openai/gpt-6.3-astra --thinking medium` or `high`. Reserve `curator` on `agy` for final edits to prose and docs or for pruning knowledge.
