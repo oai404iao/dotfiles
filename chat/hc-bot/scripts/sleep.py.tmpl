@@ -19,6 +19,7 @@ import traceback
 from memory_brief import RETENTION, preference
 from memory_markdown import Memory, PAUSED, PREFERENCES, ROOT
 from memory_write import git, snapshot
+from sleep_herdr import Window, hc, launch, pi, working
 import sleep_issues
 from sleep_sessions import SECRET, collect, locations, stamp
 
@@ -79,15 +80,7 @@ def unique(pairs):
 
 
 def infer(prompt, *, router=False):
-    tools = ['--tools', 'read,bash'] if router else ['--no-tools']
-    proc = subprocess.run([
-        'pi', '-p', '--mode', 'json', '--model', 'openai/gpt-6.3-astra', '--thinking', 'medium',
-        '--no-session', '--no-extensions', '--no-mcp', '--no-skills', '--no-context-files',
-        '--no-prompt-templates', '--no-themes', '--no-approve', *tools,
-    ], cwd=ROOT, input=prompt, capture_output=True, text=True, timeout=3600 if router else 600)
-    if proc.returncode:
-        raise RuntimeError(f'Pi exited {proc.returncode}')
-    return parse_reply(proc.stdout, prompt, router)
+    return parse_reply(pi(prompt, router), prompt, router)
 
 
 def parse_reply(stdout, prompt, router):
@@ -187,36 +180,6 @@ def extract(state, changed, failed, model, memory):
             state['pending'].update(proposals)
             state['sessions'][key] = dict(pos=batch[key][-1][0]['pos'])
             save(state)
-
-
-def hc(command, *args):
-    result = subprocess.run(['hc', command, '--json', *args], cwd=ROOT, check=True,
-                            capture_output=True, text=True, timeout=90)
-    return json.loads(result.stdout)
-
-
-def space():
-    current = os.environ.get('HC_TERMINAL_ID')
-    spaces = set()
-    for row in hc('ls')['terminals']:
-        address = row['address']
-        if '/' in address or row['state'] != 'live' or row.get('cwd') != str(ROOT):
-            continue
-        label = (hc('get', address).get('labels') or {}).get('herdr.space')
-        if label and re.fullmatch(r'[\w-]+', label):
-            if address == current:
-                return label
-            spaces.add(label)
-    if len(spaces) != 1:
-        raise RuntimeError(f'cannot identify a unique local Herdr space for {ROOT}')
-    return spaces.pop()
-
-
-def launch():
-    label = 'herdr.space=' + space()
-    result = hc('run', '--bg', '--no-parent', '--cwd', ROOT, '--name', 'sleep', '--label', label,
-                '--', sys.executable, '-u', 'scripts/sleep.py', '--run')
-    print('Sleep terminal:', result['address'])
 
 
 def evidence_dir():
@@ -346,21 +309,29 @@ def run(now, live, model=infer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', action='store_true', help=argparse.SUPPRESS)
-    if not parser.parse_args().run:
-        return launch()
+    run_here = parser.parse_args().run
+    os.umask(0o077)
+    LOCAL.mkdir(exist_ok=True)
+    with (LOCAL / 'sleep.lock').open('a') as lock:
+        if not run_here:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return launch()
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return run_terminal()
+
+
+def run_terminal():
     address = os.environ['HC_TERMINAL_ID']
     info = hc('get', address)
     if (info['name'] != 'sleep' or info['cwd'] != str(ROOT) or not info['labels'].get('herdr.space')
             or info['pid'] != os.getpid()):
         raise RuntimeError('expected labelled Sleep terminal')
-    print('Sleep', address, 'pid', os.getpid(), datetime.now().astimezone().isoformat())
-    os.umask(0o077)
-    LOCAL.mkdir(exist_ok=True)
-    with (LOCAL / 'sleep.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        live = {row['address'] for row in hc('ls')['terminals'] if row['state'] == 'live'
-                and row.get('status') not in ('idle', 'done', 'error')}
-        return run(datetime.now(timezone.utc), live)
+    Window().visible(address)
+    working('sleep', 'Sleep')
+    print(address, 'pid', os.getpid(), datetime.now().astimezone().isoformat())
+    live = {row['address'] for row in hc('ls')['terminals'] if row['state'] == 'live'
+            and row.get('status') not in ('idle', 'done', 'error')}
+    return run(datetime.now(timezone.utc), live)
 
 
 if __name__ == '__main__':

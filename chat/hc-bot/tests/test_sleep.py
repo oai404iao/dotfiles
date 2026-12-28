@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import memory_markdown
 import sleep
+import sleep_herdr
 import sleep_issues
 from sleep_sessions import retro, stamp
 
@@ -22,6 +23,7 @@ def home(tmp_path, monkeypatch):
     local = tmp_path / '.local'
     local.mkdir()
     monkeypatch.setattr(sleep, 'ROOT', tmp_path)
+    monkeypatch.setattr(sleep_herdr, 'ROOT', tmp_path)
     monkeypatch.setattr(sleep, 'LOCAL', local)
     monkeypatch.setattr(sleep, 'STATE', local / 'sleep.json')
     monkeypatch.setattr(sleep_issues, 'AREA', local / 'sleep-issues')
@@ -64,33 +66,18 @@ def state():
     return json.loads(sleep.STATE.read_text())
 
 
-def test_space_follows_local_checkout_not_display_name(monkeypatch):
-    root = str(sleep.ROOT)
-    terminals = [
-        dict(address='t1', cwd=root, state='live', where='ai_gateway / 1'),
-        dict(address='t2', cwd=root, state='live', where='ai_gateway / 2'),
-        dict(address='t3', cwd=root + '-other', state='live', where='hc-bot / 1'),
-        dict(address='dev/t4', cwd=root, state='live'),
-    ]
-    spaces = {'t1': 'sp1', 't2': 'sp1', 't3': 'sp2', 'dev/t4': 'sp3'}
-
-    def hc(command, *args):
-        if command == 'ls':
-            return {'terminals': terminals}
-        return {'labels': {'herdr.space': spaces[args[0]]}}
-
-    monkeypatch.setattr(sleep, 'hc', hc)
-    monkeypatch.setenv('PATH', '')
-    monkeypatch.delenv('HC_TERMINAL_ID', raising=False)
-    assert sleep.space() == 'sp1'
-    spaces['t2'] = 'sp4'
-    with pytest.raises(RuntimeError):
-        sleep.space()
-    monkeypatch.setenv('HC_TERMINAL_ID', 't2')
-    assert sleep.space() == 'sp4'
-    terminals.clear()
-    with pytest.raises(RuntimeError):
-        sleep.space()
+def test_reuse_only_this_machines_sleep_tab():
+    local = dict(machine=None, name='定时任务', id='sp1', tabs=[dict(id='tb1', name='Sleep')])
+    dev = dict(machine='dev', name='定时任务', id='dev/sp2', tabs=[
+        dict(id='dev/tb2', name='其他'), dict(id='dev/tb3', name='Sleep')])
+    spaces = [dict(machine=None, name='hc-bot', id='sp3', tabs=[]), dev, local]
+    assert sleep_herdr.target(spaces, None) == ('sp1', local['tabs'][0])
+    assert sleep_herdr.target(spaces, 'dev') == ('dev/sp2', dev['tabs'][1])
+    dev['tabs'].pop()
+    assert sleep_herdr.target(spaces, 'dev') == ('dev/sp2', None)
+    assert sleep_herdr.target([dev], None) == (None, None)
+    with pytest.raises(ValueError):
+        sleep_herdr.target([local, local], None)
 
 
 def test_agy_session_detects_uncheckpointed_changes(tmp_path):
@@ -325,11 +312,41 @@ def test_broken_later_batch_only_replays_unfinished_events(monkeypatch):
     assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'B']}}])
 
 
-def test_no_window_and_no_local_space_never_launches_hidden(monkeypatch):
-    monkeypatch.setenv('PATH', '')
-    monkeypatch.setattr(sleep, 'hc', {'ls': {'terminals': []}}.__getitem__)
-    with pytest.raises(RuntimeError, match='unique local'):
-        sleep.launch()
+def test_no_window_never_launches_hidden(monkeypatch, tmp_path):
+    hc = tmp_path / 'hc'
+    hc.write_text('''#!/bin/sh
+echo "$1" >> commands
+echo '{"core":{"name":"macpro"}}'
+''')
+    hc.chmod(0o700)
+    monkeypatch.setenv('PATH', str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        sleep_herdr.launch()
+    assert (tmp_path / 'commands').read_text().splitlines() == ['server']
+
+
+def test_dev_creates_background_tab_on_its_own_machine(monkeypatch, tmp_path):
+    calls = []
+    replies = iter([
+        dict(core=dict(name='dev', id='here')),
+        dict(machines=[dict(name='other', id='away', state='connected'),
+                       dict(name='dev', id='here', state='connected')]),
+        dict(spaces=[dict(machine='dev', name='定时任务', id='dev/sp1', tabs=[])]),
+        dict(space='dev/sp1', tab='dev/tb1', terminal='dev/t1'),
+    ])
+
+    def command(*args):
+        calls.append(args)
+        return next(replies)
+
+    monkeypatch.setattr(sleep_herdr, 'command', command)
+    window = sleep_herdr.Window()
+    space, tab, shell = window.open()
+    assert (window.local(space), window.local(tab), shell) == ('sp1', 'tb1', 't1')
+    assert calls[-1][:-1] == ('hc', 'exec', '--on', 'company', '--', 'herdr-app', 'do', 'tab.new')
+    assert json.loads(calls[-1][-1]) == dict(space='dev/sp1', name='Sleep', folder=str(tmp_path), focus=False)
+    with pytest.raises(ValueError):
+        window.local('other/t1')
 
 
 def test_reported_merge_without_evidence_keeps_proposal():
