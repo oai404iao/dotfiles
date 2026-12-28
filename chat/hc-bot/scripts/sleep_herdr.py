@@ -1,4 +1,4 @@
-"""Put Sleep and its single-turn Pi jobs in the running Herdr window."""
+"""Run Sleep and its single-turn Pi jobs in hc, with optional Herdr display."""
 
 import json
 import os
@@ -12,6 +12,7 @@ from memory_markdown import ROOT
 
 SPACE = '定时任务'
 TAB = 'Sleep'
+APP_ERRORS = (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError)
 
 
 def command(*args, timeout=90):
@@ -23,77 +24,69 @@ def hc(action, *args, timeout=90):
     return command('hc', action, '--json', *args, timeout=timeout)
 
 
-def target(spaces, machine):
-    matches = [s for s in spaces if s['machine'] == machine and s['name'] == SPACE]
+def local_id(value):
+    if not isinstance(value, str) or not value or '/' in value or '\0' in value:
+        raise ValueError('expected local Herdr ID')
+    return value
+
+
+def target(spaces):
+    matches = [s for s in spaces if s['machine'] is None and s['name'] == SPACE]
     if not matches:
         return None, None
     space, = matches
     tabs = [t for t in space['tabs'] if t['name'] == TAB]
     tab, = tabs or [None]
-    return space['id'], tab
+    return local_id(space['id']), tab
 
 
-class Window:
-    def __init__(self):
-        self.prefix = ()
-        self.machine = None
-        core = command('hc', 'server', 'status', '--json')['core']
-        if core['name'] == 'dev':
-            self.prefix = ('hc', 'exec', '--on', 'company', '--')
-            machines = command(*self.prefix, 'hc', 'machine', 'ls', '--json')['machines']
-            self.machine, = [m['name'] for m in machines if m['id'] == core['id'] and m['state'] == 'connected']
+def app(*args):
+    return command('herdr-app', *args, timeout=3)
 
-    def app(self, *args):
-        return command(*self.prefix, 'herdr-app', *args)
 
-    def local(self, address):
-        if self.machine:
-            machine, address = address.split('/', 1)
-            if machine != self.machine:
-                raise ValueError('wrong Herdr machine')
-        if not address or '/' in address:
-            raise ValueError('expected local Herdr ID')
-        return address
-
-    def open(self):
-        space, tab = target(self.app('ls')['spaces'], self.machine)
+def placement():
+    try:
+        space, tab = target(app('ls')['spaces'])
         if tab:
-            return space, tab['id'], None
-        args = dict(folder=str(ROOT), focus=False)
+            return space, local_id(tab['id']), None
+        # Bound the placeholder's lifetime even if the creation reply is lost.
+        args = dict(folder=str(ROOT), focus=False, argv=['sleep', '120'])
         if space:
-            created = self.app('do', 'tab.new', json.dumps(dict(args, name=TAB, space=space)))
+            created = app('do', 'tab.new', json.dumps(dict(args, name=TAB, space=space)))
         else:
-            created = self.app('do', 'space.new', json.dumps(dict(args, name=SPACE, tab=TAB, machine=self.machine or '')))
-        return created['space'], created['tab'], self.local(created['terminal'])
-
-    def visible(self, parent, child=None):
-        # Herdr adopts labelled terminals asynchronously.
-        deadline = time.monotonic() + 10
-        while True:
-            _, tab = target(self.app('ls')['spaces'], self.machine)
-            for pane in tab['terminals'] if tab else ():
-                if self.local(pane['terminal']) == parent and (not child or any(
-                        self.local(a) == child for a in pane['sub_agents'])):
-                    return
-            if time.monotonic() >= deadline:
-                raise RuntimeError('Sleep not visible in Herdr')
-            time.sleep(0.1)
+            created = app('do', 'space.new', json.dumps(dict(args, name=SPACE, tab=TAB, machine='')))
+        return local_id(created['space']), local_id(created['tab']), local_id(created['terminal'])
+    except APP_ERRORS:
+        return 'sp-hc-bot-sleep', 'tb-hc-bot-sleep', None
 
 
-def launch():
-    window = Window()
-    space, tab, shell = window.open()
+def wait_for_pane(address):
+    # Herdr drops an empty tab. Keep the placeholder until adoption or disconnect.
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            _, tab = target(app('ls')['spaces'])
+            if not tab or any(p['terminal'] == address for p in tab['terminals']):
+                return
+        except APP_ERRORS:
+            return
+        time.sleep(0.1)
+
+
+def launch(lock):
+    space, tab, placeholder = placement()
     try:
         result = hc('run', '--bg', '--rm', '--no-parent', '--cwd', ROOT, '--name', 'sleep',
-                    '--label', 'herdr.space=' + window.local(space), '--label', 'herdr.tab=' + window.local(tab),
+                    '--label', 'herdr.space=' + space, '--label', 'herdr.tab=' + tab,
                     '--', sys.executable, '-u', 'scripts/sleep.py', '--run')
-        window.visible(result['address'])
+        lock.close()
+        print('Sleep terminal:', result['address'], flush=True)
+        if placeholder:
+            wait_for_pane(result['address'])
     finally:
-        # Herdr starts a shell when it creates the space or tab.
-        if shell:
-            hc('kill', shell)
-            hc('rm', shell)
-    print('Sleep terminal:', result['address'])
+        if placeholder:
+            hc('kill', placeholder)
+            hc('rm', placeholder)
 
 
 def working(app, title):
@@ -110,7 +103,7 @@ def pi(prompt, router):
         source.flush()
         fd = Path('/proc') / str(os.getpid()) / 'fd'
         result = hc('run', '--bg', '--rm', '--no-notify', '--cwd', ROOT, '--name', 'sleep-' + role.lower(),
-                    '--', sys.executable, '-u', __file__, os.environ['HC_TERMINAL_ID'], role,
+                    '--', sys.executable, '-u', __file__, role,
                     fd / str(source.fileno()), fd / str(reply.fileno()),
                     'pi', '-p', '--mode', 'json', '--model', 'openai/gpt-6.3-astra', '--thinking', 'medium',
                     '--no-session', '--no-extensions', '--no-mcp', '--no-skills', '--no-context-files',
@@ -131,8 +124,7 @@ def pi(prompt, router):
 
 if __name__ == '__main__':
     os.umask(0o077)
-    parent, role, source, reply, *argv = sys.argv[1:]
-    Window().visible(parent, os.environ['HC_TERMINAL_ID'])
+    role, source, reply, *argv = sys.argv[1:]
     working('pi', 'Sleep ' + role)
     with open(source, 'rb') as src, open(reply, 'wb') as dst, open(os.devnull, 'wb') as err:
         os.dup2(src.fileno(), 0)

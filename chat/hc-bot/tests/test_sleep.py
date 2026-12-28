@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -71,13 +72,12 @@ def test_reuse_only_this_machines_sleep_tab():
     dev = dict(machine='dev', name='定时任务', id='dev/sp2', tabs=[
         dict(id='dev/tb2', name='其他'), dict(id='dev/tb3', name='Sleep')])
     spaces = [dict(machine=None, name='hc-bot', id='sp3', tabs=[]), dev, local]
-    assert sleep_herdr.target(spaces, None) == ('sp1', local['tabs'][0])
-    assert sleep_herdr.target(spaces, 'dev') == ('dev/sp2', dev['tabs'][1])
-    dev['tabs'].pop()
-    assert sleep_herdr.target(spaces, 'dev') == ('dev/sp2', None)
-    assert sleep_herdr.target([dev], None) == (None, None)
+    assert sleep_herdr.target(spaces) == ('sp1', local['tabs'][0])
+    local['tabs'].clear()
+    assert sleep_herdr.target(spaces) == ('sp1', None)
+    assert sleep_herdr.target([dev]) == (None, None)
     with pytest.raises(ValueError):
-        sleep_herdr.target([local, local], None)
+        sleep_herdr.target([local, local])
 
 
 def test_agy_session_detects_uncheckpointed_changes(tmp_path):
@@ -312,41 +312,47 @@ def test_broken_later_batch_only_replays_unfinished_events(monkeypatch):
     assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'B']}}])
 
 
-def test_no_window_never_launches_hidden(monkeypatch, tmp_path):
+@pytest.fixture
+def local_core(monkeypatch, tmp_path):
     hc = tmp_path / 'hc'
     hc.write_text('''#!/bin/sh
-echo "$1" >> commands
-echo '{"core":{"name":"macpro"}}'
+echo "$*" >> commands
+echo '{"address":"t2"}'
 ''')
     hc.chmod(0o700)
     monkeypatch.setenv('PATH', str(tmp_path))
-    with pytest.raises(FileNotFoundError):
-        sleep_herdr.launch()
-    assert (tmp_path / 'commands').read_text().splitlines() == ['server']
+    monkeypatch.setattr(sys, 'argv', ['sleep.py'])
+    mask = os.umask(0o077)
+    yield tmp_path / 'commands'
+    os.umask(mask)
 
 
-def test_dev_creates_background_tab_on_its_own_machine(monkeypatch, tmp_path):
-    calls = []
-    replies = iter([
-        dict(core=dict(name='dev', id='here')),
-        dict(machines=[dict(name='other', id='away', state='connected'),
-                       dict(name='dev', id='here', state='connected')]),
-        dict(spaces=[dict(machine='dev', name='定时任务', id='dev/sp1', tabs=[])]),
-        dict(space='dev/sp1', tab='dev/tb1', terminal='dev/t1'),
-    ])
+def test_no_window_starts_adoptable_local_sleep(local_core, capsys):
+    sleep.main()
+    launch, = local_core.read_text().splitlines()
+    assert launch.startswith('run --json --bg --rm --no-parent ')
+    assert '--label herdr.space=sp-hc-bot-sleep --label herdr.tab=tb-hc-bot-sleep' in launch
+    assert 'Sleep terminal: t2' in capsys.readouterr().out
 
-    def command(*args):
-        calls.append(args)
-        return next(replies)
 
-    monkeypatch.setattr(sleep_herdr, 'command', command)
-    window = sleep_herdr.Window()
-    space, tab, shell = window.open()
-    assert (window.local(space), window.local(tab), shell) == ('sp1', 'tb1', 't1')
-    assert calls[-1][:-1] == ('hc', 'exec', '--on', 'company', '--', 'herdr-app', 'do', 'tab.new')
-    assert json.loads(calls[-1][-1]) == dict(space='dev/sp1', name='Sleep', folder=str(tmp_path), focus=False)
-    with pytest.raises(ValueError):
-        window.local('other/t1')
+def test_lost_window_after_background_tab_creation_does_not_abort(local_core, tmp_path, capsys):
+    app = tmp_path / 'herdr-app'
+    app.write_text('''#!/bin/sh
+test ! -e created || exit 2
+case "$1 $2" in
+    'ls ') echo '{"spaces":[{"machine":null,"name":"定时任务","id":"sp1","tabs":[]}]}' ;;
+    'do tab.new') echo "$3" > created; echo '{"space":"sp1","tab":"tb1","terminal":"t1"}' ;;
+    *) exit 1 ;;
+esac
+''')
+    app.chmod(0o700)
+    sleep.main()
+    args = json.loads((tmp_path / 'created').read_text())
+    assert (args['space'], args['name'], args['focus']) == ('sp1', 'Sleep', False)
+    launch, kill, remove = local_core.read_text().splitlines()
+    assert '--label herdr.space=sp1 --label herdr.tab=tb1' in launch
+    assert (kill, remove) == ('kill --json t1', 'rm --json t1')
+    assert 'Sleep terminal: t2' in capsys.readouterr().out
 
 
 def test_reported_merge_without_evidence_keeps_proposal():

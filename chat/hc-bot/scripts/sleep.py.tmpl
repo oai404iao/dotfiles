@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["PyYAML"]
 # ///
-"""Start one visible hc Sleep. The labelled terminal owns the run until merge finishes."""
+"""Start one hc Sleep. The labelled terminal owns the run until merge finishes."""
 
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -19,7 +19,7 @@ import traceback
 from memory_brief import RETENTION, preference
 from memory_markdown import Memory, PAUSED, PREFERENCES, ROOT
 from memory_write import git, snapshot
-from sleep_herdr import Window, hc, launch, pi, working
+from sleep_herdr import hc, launch, pi, working
 import sleep_issues
 from sleep_sessions import SECRET, collect, locations, stamp
 
@@ -315,7 +315,7 @@ def main():
     with (LOCAL / 'sleep.lock').open('a') as lock:
         if not run_here:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return launch()
+            return launch(lock)
         fcntl.flock(lock, fcntl.LOCK_EX)
         return run_terminal()
 
@@ -326,7 +326,6 @@ def run_terminal():
     if (info['name'] != 'sleep' or info['cwd'] != str(ROOT) or not info['labels'].get('herdr.space')
             or info['pid'] != os.getpid()):
         raise RuntimeError('expected labelled Sleep terminal')
-    Window().visible(address)
     working('sleep', 'Sleep')
     print(address, 'pid', os.getpid(), datetime.now().astimezone().isoformat())
     live = {row['address'] for row in hc('ls')['terminals'] if row['state'] == 'live'
