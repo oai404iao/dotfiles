@@ -196,17 +196,20 @@ def hc(command, *args):
 
 
 def space():
-    try:
-        app = subprocess.run(['herdr-app', 'ls'], capture_output=True, text=True, timeout=10, check=True)
-    except (OSError, subprocess.SubprocessError):
-        spaces = {hc('get', row['address'])['labels'].get('herdr.space') for row in hc('ls')['terminals']
-                  if '/' not in row['address'] and (row.get('where') or '').startswith('hc-bot / ')}
-    else:
-        spaces = {s['id'] for s in json.loads(app.stdout)['spaces'] if s['machine'] is None and s['name'] == 'hc-bot'}
-    spaces.discard(None)
-    if len(spaces) != 1 or not re.fullmatch(r'[\w-]+', value := spaces.pop()):
-        raise RuntimeError('cannot identify a unique local hc-bot space')
-    return value
+    current = os.environ.get('HC_TERMINAL_ID')
+    spaces = set()
+    for row in hc('ls')['terminals']:
+        address = row['address']
+        if '/' in address or row['state'] != 'live' or row.get('cwd') != str(ROOT):
+            continue
+        label = (hc('get', address).get('labels') or {}).get('herdr.space')
+        if label and re.fullmatch(r'[\w-]+', label):
+            if address == current:
+                return label
+            spaces.add(label)
+    if len(spaces) != 1:
+        raise RuntimeError(f'cannot identify a unique local Herdr space for {ROOT}')
+    return spaces.pop()
 
 
 def launch():

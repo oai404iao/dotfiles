@@ -64,6 +64,35 @@ def state():
     return json.loads(sleep.STATE.read_text())
 
 
+def test_space_follows_local_checkout_not_display_name(monkeypatch):
+    root = str(sleep.ROOT)
+    terminals = [
+        dict(address='t1', cwd=root, state='live', where='ai_gateway / 1'),
+        dict(address='t2', cwd=root, state='live', where='ai_gateway / 2'),
+        dict(address='t3', cwd=root + '-other', state='live', where='hc-bot / 1'),
+        dict(address='dev/t4', cwd=root, state='live'),
+    ]
+    spaces = {'t1': 'sp1', 't2': 'sp1', 't3': 'sp2', 'dev/t4': 'sp3'}
+
+    def hc(command, *args):
+        if command == 'ls':
+            return {'terminals': terminals}
+        return {'labels': {'herdr.space': spaces[args[0]]}}
+
+    monkeypatch.setattr(sleep, 'hc', hc)
+    monkeypatch.setenv('PATH', '')
+    monkeypatch.delenv('HC_TERMINAL_ID', raising=False)
+    assert sleep.space() == 'sp1'
+    spaces['t2'] = 'sp4'
+    with pytest.raises(RuntimeError):
+        sleep.space()
+    monkeypatch.setenv('HC_TERMINAL_ID', 't2')
+    assert sleep.space() == 'sp4'
+    terminals.clear()
+    with pytest.raises(RuntimeError):
+        sleep.space()
+
+
 def test_agy_session_detects_uncheckpointed_changes(tmp_path):
     db = tmp_path / 'session.db'
     db.touch()
