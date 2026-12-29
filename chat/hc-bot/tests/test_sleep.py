@@ -67,6 +67,43 @@ def state():
     return json.loads(sleep.STATE.read_text())
 
 
+def reports():
+    return sorted((sleep.LOCAL / 'sleep-reports').glob('*.json'))
+
+
+def test_only_top_level_files_feed_sleep_and_returning_sources_are_discovered():
+    missing = session('missing', 't1', message('back'))
+    saved = missing.read_bytes()
+    missing.unlink()
+    child = session('child', 't2', message('internal'))
+    nested = child.parent / 'parent.subagents/worker/sessions'
+    nested.mkdir(parents=True)
+    child.rename(nested / child.name)
+    unlisted = child.parent / 'solo.jsonl'
+    unlisted.write_text(json.dumps(dict(type='session', id='solo')) + '\n' + json.dumps(message('solo input')))
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'solo input']}}])
+    assert list(state()['sessions']) == ['pi:solo']
+    path, = reports()
+    report = json.loads(path.read_text())
+    assert path.name.startswith(report['date']) and report['duration_seconds'] >= 0
+    assert path.stat().st_mode & 0o777 == 0o600 and path.parent.stat().st_mode & 0o777 == 0o700
+    assert report['exit_code'] == 0 and not report['errors']
+    assert report['sessions'] == dict(processed=1, deferred=0, failed=0, missing=2)
+    assert 'solo input' not in path.read_text()
+    missing.write_bytes(saved)
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'back']}}])
+    assert len(reports()) == 2 and json.loads(reports()[-1].read_text())['sessions']['missing'] == 1
+
+
+def test_index_alone_is_not_a_read_failure():
+    path = session('gone', 't1', message('gone'))
+    path.unlink()
+    path.parent.rmdir()
+    assert execute() == (0, [])
+    assert json.loads(reports()[0].read_text())['sessions']['missing'] == 1
+    assert not state()['sessions']
+
+
 def test_reuse_only_this_machines_sleep_tab():
     local = dict(machine=None, name='定时任务', id='sp1', tabs=[dict(id='tb1', name='Sleep')])
     dev = dict(machine='dev', name='定时任务', id='dev/sp2', tabs=[
@@ -145,6 +182,37 @@ def test_failed_merge_reuses_pending_and_defers_it_while_source_active():
     assert inputs == {'S1': {'E1': ['input', 'Correction']}}
     assert merge[key]['sources'][0]['pos'] == 2
     assert not state()['pending']
+    report = json.loads(reports()[-1].read_text())
+    assert report['memory']['candidates'] == 0 and report['memory']['skipped'] == 1
+
+
+def test_report_counts_accepted_results_and_only_changed_memory(tmp_path):
+    session('source', 't1', message('private input'))
+    task()
+    session('busy', 't2', message('unrelated'))
+
+    def reader(text):
+        return {'S1': [dict(claim=claim, scope='field', refs=['E1']) for claim in ('first', 'second')]}
+
+    def merger(text):
+        first, second = json.loads(text.splitlines()[-1])
+        target = tmp_path / 'memory/knowledge/field.md'
+        target.parent.mkdir()
+        target.write_text('private text')
+        evidence = sleep.evidence_dir() / f'sleep-{first}.jsonl'
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('{}')
+        evidence.chmod(0o600)
+        return {first: 'merged', second: 'covered'}
+
+    answers = iter([reader, merger])
+    assert sleep.run(datetime.now(timezone.utc), {'t2'}, lambda text, **kw: next(answers)(text)) == 0
+    path, = reports()
+    report = json.loads(path.read_text())
+    assert report['sessions'] == dict(processed=1, deferred=1, failed=0, missing=0)
+    assert report['memory'] == dict(candidates=2, merged=1, covered=1, skipped=0, draft=0, conflict=0, pending=0)
+    assert report['changed_files'] == ['memory/knowledge/field.md']
+    assert 'private' not in path.read_text()
 
 
 def test_current_retention_reaches_reader_and_old_pending_without_rereading(tmp_path):
@@ -249,11 +317,16 @@ def test_late_review_only_reopens_associated_task(tmp_path):
 
 
 def test_unreadable_session_does_not_advance_or_replay_others():
-    path = session('broken', 't1', message('unread'))
-    path.write_text(path.read_text() + '{')
+    path = session('broken', 't1', message('previous'))
+    assert execute({'S1': []})[0] == 0
+    saved = state()['sessions']['pi:broken']
+    path.write_text(path.read_text() + json.dumps(message('unread')) + '\n{')
     session('other', 't2', message('ok'))
     assert execute({'S1': []})[0] == 1
-    assert list(state()['sessions']) == ['pi:other']
+    assert state()['sessions']['pi:broken'] == saved and 'pi:other' in state()['sessions']
+    report = json.loads(reports()[-1].read_text())
+    assert report['exit_code'] == 1 and report['sessions'] == dict(processed=1, deferred=0, failed=1, missing=0)
+    assert report['errors'][0]['session'] == 'pi:broken'
     path.write_text(path.read_text()[:-1])
     assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'unread']}}])
 
@@ -358,3 +431,6 @@ def test_reported_merge_without_evidence_keeps_proposal():
     with pytest.raises(RuntimeError, match='unfinished merge'):
         execute({key: 'merged'})
     assert key in state()['pending']
+    report = json.loads(reports()[-1].read_text())
+    assert report['exit_code'] == 1 and report['memory']['merged'] == 0 and report['memory']['pending'] == 1
+    assert dict(stage='merger', item=key, error='missing_evidence') in report['errors']

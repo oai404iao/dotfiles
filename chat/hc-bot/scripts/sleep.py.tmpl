@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 from memory_brief import RETENTION, preference
@@ -139,13 +140,14 @@ def check_scope(memory):
         raise PermissionError('withdrawal scope changed during Sleep')
 
 
-def extract(state, changed, failed, model, memory):
+def extract(state, changed, failed, model, memory, report):
     for batch in batches(changed):
         check_scope(memory)
         rows = {f'S{i}': k for i, k in enumerate(batch, 1) if k not in failed}
         for name, key in list(rows.items()):
             if any(len(encode(text)) > BUDGET for _, text in batch[key]):
                 print('oversized input', key, batch[key][0][0]['pos'])
+                report['errors'].append(dict(stage='reader', session=key, error='oversized', pos=batch[key][0][0]['pos']))
                 failed.add(key)
                 del rows[name]
         if not rows:
@@ -163,6 +165,7 @@ def extract(state, changed, failed, model, memory):
             result = model(request)
         except (KeyError, TypeError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print('reader failed', type(exc).__name__, *rows.values())
+            report['errors'].extend(dict(stage='reader', session=key, error=type(exc).__name__) for key in rows.values())
             failed.update(rows.values())
             continue
         for name, key in rows.items():
@@ -171,7 +174,9 @@ def extract(state, changed, failed, model, memory):
             except (KeyError, ValueError, TypeError) as exc:
                 failed.add(key)
                 print('unread', key, type(exc).__name__)
+                report['errors'].append(dict(stage='reader', session=key, error=type(exc).__name__))
                 continue
+            report['memory']['candidates'] += len(proposals.keys() - state['pending'].keys())
             state['pending'].update(proposals)
             state['sessions'][key] = dict(pos=batch[key][-1][0]['pos'])
             save(state)
@@ -222,7 +227,13 @@ def draft_version():
     return version.hexdigest()
 
 
-def merge(state, held, model, memory):
+def memory_files():
+    paths = [*(ROOT / 'memory').rglob('*.md'), LOCAL / 'memory-drafts.md']
+    return {str(p.relative_to(ROOT)): sha256(p.read_bytes()).digest() for p in paths
+            if not p.is_symlink() and p.is_file()}
+
+
+def merge(state, held, model, memory, report):
     paths = locations()
     ready = {}
     size = 0
@@ -242,21 +253,30 @@ def merge(state, held, model, memory):
     if not ready:
         return
     print('merging', len(ready), 'items')
-    result = model(prompt(memory, MERGE, ready), router=True)
+    before = memory_files()
+    try:
+        result = model(prompt(memory, MERGE, ready), router=True)
+    finally:
+        after = memory_files()
+        report['changed_files'] = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
     done = set()
     for key, item in ready.items():
         outcome = result.get(key)
         if outcome not in ('merged', 'covered', 'draft', 'conflict', 'skip'):
             print('unfinished', key)
+            report['errors'].append(dict(stage='merger', item=key, error='unfinished'))
             continue
         if outcome == 'conflict':
             sleep_issues.record_conflict(item.get('sources', ['drafts']))
         if outcome == 'draft' and not draft_version():
             print('missing draft', key)
+            report['errors'].append(dict(stage='merger', item=key, error='missing_draft'))
             continue
         if outcome == 'merged' and not snapshot(evidence_dir() / f'sleep-{key}.jsonl', private=True):
             print('missing evidence', key)
+            report['errors'].append(dict(stage='merger', item=key, error='missing_evidence'))
             continue
+        report['memory']['skipped' if outcome == 'skip' else outcome] += 1
         state['pending'].pop(key, None)
         done.add(key)
     if 'drafts' in done or ('drafts' not in ready and 'draft' in result.values()):
@@ -266,8 +286,7 @@ def merge(state, held, model, memory):
         raise RuntimeError('unfinished merge')
 
 
-def run(now, live, model=infer):
-    state = load(now)
+def process(state, now, live, model, report):
     memory = Memory()
     save(state)
     excluded = sleep_issues.excluded_sources(memory)
@@ -275,10 +294,14 @@ def run(now, live, model=infer):
         if any(s['task'] in memory.excluded_tasks or (s['session'], s['pos']) in excluded
                or (s['session'].split(':', 1)[1], s['pos']) in excluded for s in locations_for(item['sources'])):
             del state['pending'][key]
-    changed, waiting, failed = collect(state, memory, now, live, excluded)
-    print('changed', len(changed), 'deferred', len(waiting), 'failed', len(failed))
-    related_reports(state, changed)
-    extract(state, changed, failed, model, memory)
+    changed, waiting, failed = collect(state, memory, now, live, excluded, report)
+    stats = report['sessions']
+    print('changed', len(changed), 'deferred', stats['deferred'], 'failed', len(failed), 'missing', stats['missing'])
+    try:
+        related_reports(state, changed)
+        extract(state, changed, failed, model, memory, report)
+    finally:
+        stats['failed'] = len(failed)
     for key, (version, events) in changed.items():
         if key in failed:
             waiting.update(s['task'] for s, _ in events if s['task'])
@@ -288,10 +311,49 @@ def run(now, live, model=infer):
         if events:
             cursor['pos'] = events[-1][0]['pos']
     save(state)
+    stats['processed'] = len(changed.keys() - failed)
     check_scope(memory)
-    merge(state, waiting | failed, model, memory)
+    merge(state, waiting | failed, model, memory, report)
     print('pending', len(state['pending']))
     return int(bool(failed or state['pending']))
+
+
+def save_report(report, local):
+    directory = LOCAL / 'sleep-reports'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.resolve() != directory or directory.stat().st_mode & 0o077:
+        raise PermissionError('expected private report directory')
+    with tempfile.NamedTemporaryFile('w', dir=directory, prefix=local.strftime('%Y-%m-%dT%H%M%S.%f-'),
+                                     delete=False) as file:
+        file.write(encode(report))
+    os.replace(file.name, file.name + '.json')
+
+
+def run(now, live=None, model=infer):
+    started = time.monotonic()
+    local = now.astimezone()
+    report = dict(date=local.date().isoformat(), started_at=local.isoformat(), exit_code=1,
+                  sessions=dict(processed=0, deferred=0, failed=0, missing=0),
+                  memory=dict(candidates=0, merged=0, covered=0, skipped=0, draft=0, conflict=0),
+                  changed_files=[], errors=[])
+    state = None
+    try:
+        if live is None:
+            report['terminal'] = os.environ['HC_TERMINAL_ID']
+            live = terminal_live(report['terminal'])
+        state = load(now)
+        report['exit_code'] = process(state, now, live, model, report)
+        return report['exit_code']
+    except Exception as exc:
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        report['errors'].append(dict(stage=frame.name, file=Path(frame.filename).name, line=frame.lineno,
+                                     error=type(exc).__name__))
+        raise
+    finally:
+        if isinstance(state, dict) and isinstance(state.get('pending'), dict):
+            report['memory']['pending'] = len(state['pending'])
+        report['duration_seconds'] = round(time.monotonic() - started, 3)
+        save_report(report, local)
 
 
 def main():
@@ -305,20 +367,18 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return launch(lock)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return run_terminal()
+        return run(datetime.now(timezone.utc))
 
 
-def run_terminal():
-    address = os.environ['HC_TERMINAL_ID']
+def terminal_live(address):
     info = hc('get', address)
     if (info['name'] != 'sleep' or info['cwd'] != str(ROOT) or not info['labels'].get('herdr.space')
             or info['pid'] != os.getpid()):
         raise RuntimeError('expected labelled Sleep terminal')
     working('sleep', 'Sleep')
     print(address, 'pid', os.getpid(), datetime.now().astimezone().isoformat())
-    live = {row['address'] for row in hc('ls')['terminals'] if row['state'] == 'live'
+    return {row['address'] for row in hc('ls')['terminals'] if row['state'] == 'live'
             and row.get('status') not in ('idle', 'done', 'error')}
-    return run(datetime.now(timezone.utc), live)
 
 
 if __name__ == '__main__':

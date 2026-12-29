@@ -24,18 +24,21 @@ def registry():
     sessions = {}
     if not retro.SESSION_INDEX_PATH.exists():
         return sessions
-    for line in retro.SESSION_INDEX_PATH.read_text().splitlines():
-        rec = json.loads(line)
+    for line in retro.SESSION_INDEX_PATH.read_text(errors='replace').splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get('session_id'), str):
+            continue
         harness = rec.get('harness', 'pi')
-        if harness in ('pi', 'agy') and re.fullmatch(r't[a-z0-9]+', rec['terminal']):
+        if harness in ('pi', 'agy') and re.fullmatch(r't[a-z0-9]+', str(rec.get('terminal'))):
             sessions[harness + ':' + rec['session_id']] = rec
     return sessions
 
 
 def locations():
     files = {}
-    if not pi_history.PI_SESSIONS_DIR.is_dir() and not agy_history.AGY_CONV_DIR.is_dir():
-        raise FileNotFoundError('no session sources')
     for path in pi_history.iter_pi_files(False):
         files['pi:' + path.stem.split('_', 1)[-1]] = path
     for path in agy_history.AGY_CONV_DIR.glob('*.db'):
@@ -119,34 +122,31 @@ def inputs(row):
             yield n, kind, text, ev['ts'], None, None
 
 
-def collect(state, memory, now, live, excluded):
+def collect(state, memory, now, live, excluded, report):
     start = datetime.fromisoformat(state['since'])
     sessions, files = registry(), locations()
+    report['sessions']['missing'] = len(sessions.keys() - files.keys())
     tasks = Tasks(memory, sessions, now)
-    latest = {r['terminal']: key for key, r in sorted(sessions.items(), key=lambda x: x[1].get('ts', ''))}
+    latest = {r['terminal']: key for key, r in sorted(sessions.items(), key=lambda x: str(x[1].get('ts', '')))
+              if key in files}
     changed, waiting, failed = {}, set(), set()
-    for key in dict.fromkeys([*sessions, *files]):
+    for key, path in files.items():
         meta = sessions.get(key, {})
         old = state['sessions'].get(key, {})
         terminal = meta.get('terminal')
         if meta.get('name') in ('cron-sleep', 'cron-deep-sleep', 'sleep'):
             continue
         try:
-            path = files.get(key)
-            if path is None:
-                if not old and (not meta.get('ts') or datetime.fromisoformat(meta['ts']) >= start):
-                    raise FileNotFoundError(key)
-                continue
             version = stamp(path)
             if old.get('stamp') == version or max(version) < start.timestamp() * 1e9:
                 continue
             parse = pi_history.parse_pi_file if key.startswith('pi:') else agy_history.parse_agy_db
             with redirect_stderr(io.StringIO()) as errors:
                 row = parse(path, now.tzinfo, collect_events=True, window=(start, now))
+            if row and row['is_subagent']:
+                continue
             if errors.getvalue() or not row or row['id'] != key.split(':', 1)[1] or stamp(path) != version:
                 raise ValueError('incomplete session')
-            if row['is_subagent']:
-                continue
             end = row['_last_dt']
             events = []
             for n, kind, text, ts, sender, question in inputs(row):
@@ -162,12 +162,14 @@ def collect(state, memory, now, live, excluded):
             if (max(version) >= now.timestamp() * 1e9 or (end and now - end < QUIET)
                     or (latest.get(terminal) == key and terminal in live)):
                 waiting.add(key)
+                report['sessions']['deferred'] += 1
                 waiting.update(s['task'] for s, _ in events if s['task'])
                 continue
             tasks.link_reports(events)
             changed[key] = (version, events)
-        except (ValueError, KeyError, TypeError, OSError, OverflowError) as exc:
+        except (ValueError, LookupError, AttributeError, TypeError, OSError, OverflowError) as exc:
             print('unread', key, type(exc).__name__)
+            report['errors'].append(dict(stage='collect', session=key, error=type(exc).__name__))
             failed.add(key)
     for key in failed:
         if task := tasks.lookup(sessions.get(key, {}).get('terminal'), ''):
