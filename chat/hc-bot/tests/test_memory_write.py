@@ -199,11 +199,16 @@ def test_manual_journal(tmp_path, topic):
     assert write_journal(tmp_path, path, version, entry + '\n## 纠正\n选择乙\n'.encode())
 
 
-def test_night_stops_if_forget_request_arrives_before_write(tmp_path, topic):
-    version, original = read_version(tmp_path, topic, 'night')
+def test_night_ignores_legacy_flags_but_rechecks_explicit_withdrawals(tmp_path, topic):
+    version, _ = read_version(tmp_path, topic, 'night')
     issues = tmp_path / '.local/sleep-issues'
     issues.mkdir()
     (issues / 'forget-1.json').touch()
-    with pytest.raises(ValueError, match='暂停'):
-        write_topic(tmp_path, topic, version, NEW, night=True)
-    assert topic.read_bytes() == original
+    assert write_topic(tmp_path, topic, version, NEW, night=True)
+    version, _ = read_version(tmp_path, topic, 'night')
+    tasks = tmp_path / '.local/tasks'
+    tasks.mkdir()
+    (tasks / 'block.md').write_text('# 撤回待处理：Blue\n失效范围：部署\n')
+    with pytest.raises(ValueError, match='snapshot'):
+        write_topic(tmp_path, topic, version, BASE, night=True)
+    assert topic.read_bytes() == NEW

@@ -101,11 +101,9 @@ def inputs(row):
         n = ev[pos]
         if n in grouped:
             answers = grouped[n]
-            hold = next((a['hold'] for a in answers if a['hold']), None)
-            body = [json.loads(a['content']) for a in answers if not a['redacted']]
-            if hold or len(body) == len(answers):
-                text = '' if hold else json.dumps(body, ensure_ascii=False)
-                yield n, 'answer', text, ev['ts'], None, answers[0]['question_line'], hold
+            if not any(a['redacted'] for a in answers):
+                text = json.dumps([json.loads(a['content']) for a in answers], ensure_ascii=False)
+                yield n, 'answer', text, ev['ts'], None, answers[0]['question_line']
         if ev['role'] != 'user':
             continue
         text = ev['content'].strip()
@@ -113,12 +111,12 @@ def inputs(row):
             message = match[0]
             sender = common.HC_FROM.match(message)
             if sender and common.STATUS.match(message, sender.end()):
-                yield n, 'report', message, ev['ts'], sender[1], None, None
+                yield n, 'report', message, ev['ts'], sender[1], None
             text = text[match.end():].strip()
         if (text and not common.AUTOMATED.match(text)
                 and not text.startswith('Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md')):
             kind = 'note' if text != ev['content'].strip() else 'input'
-            yield n, kind, text, ev['ts'], None, None, common.privacy_hold(text)
+            yield n, kind, text, ev['ts'], None, None
 
 
 def collect(state, memory, now, live, excluded):
@@ -126,7 +124,7 @@ def collect(state, memory, now, live, excluded):
     sessions, files = registry(), locations()
     tasks = Tasks(memory, sessions, now)
     latest = {r['terminal']: key for key, r in sorted(sessions.items(), key=lambda x: x[1].get('ts', ''))}
-    changed, waiting, failed, holds = {}, set(), set(), []
+    changed, waiting, failed = {}, set(), set()
     for key in dict.fromkeys([*sessions, *files]):
         meta = sessions.get(key, {})
         old = state['sessions'].get(key, {})
@@ -151,16 +149,13 @@ def collect(state, memory, now, live, excluded):
                 continue
             end = row['_last_dt']
             events = []
-            for n, kind, text, ts, sender, question, hold in inputs(row):
+            for n, kind, text, ts, sender, question in inputs(row):
                 if n <= old.get('pos', -1) or (key, n) in excluded or (row['id'], n) in excluded:
                     continue
                 source = dict(session=key, pos=n, time=ts, kind=kind, terminal=terminal,
                               parent=meta.get('parent'), role=meta.get('role'), sender=sender,
                               task=tasks.lookup(sender or terminal, '' if kind == 'answer' else text), question=question)
                 if source['task'] in memory.excluded_tasks:
-                    continue
-                if hold:
-                    holds.append((hold, source))
                     continue
                 if kind == 'report' or not SECRET.search(text):
                     events.append((source, text))
@@ -177,4 +172,4 @@ def collect(state, memory, now, live, excluded):
     for key in failed:
         if task := tasks.lookup(sessions.get(key, {}).get('terminal'), ''):
             waiting.add(task)
-    return changed, waiting, failed, holds
+    return changed, waiting, failed

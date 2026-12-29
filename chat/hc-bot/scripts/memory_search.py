@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 
-from memory_markdown import Memory, PAUSED, ROOT
+from memory_markdown import Memory, ROOT
 from memory_status import CLOSED_STATUSES, LEGACY_TASKS
 
 REASONS = ('标题', '正文', '文件名', '精确别名', '任务字段', '子串')
@@ -159,8 +159,6 @@ def main():
     if args.since >= args.until:
         parser.error('截止日期必须晚于起点')
     memory = Memory()
-    if memory.paused:
-        sys.exit(PAUSED)
     target, _, title = (args.read or '').partition('#')
     pages = {}
     for path in sorted(files(args, memory)):

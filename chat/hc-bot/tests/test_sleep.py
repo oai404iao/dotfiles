@@ -125,13 +125,10 @@ def test_worker_input_and_structured_answer_survive_without_forwarded_dispatch()
     assert list(prompt['S1'].values())[1:] == [['note', '仅限室外'], ['input', '直接纠正']]
 
 
-def test_redacted_question_keeps_forget_signal_but_no_body():
-    session('a', 't1', message('昵称小蓝', START), *questionnaire('密码：选择', 'UTC', '请忘记上一条称呼'))
-    with pytest.raises(PermissionError):
-        execute()
-    issue, = sleep_issues.AREA.glob('forget-*.json')
-    assert '密码' not in issue.read_text() and '小蓝' not in issue.read_text()
-    assert not state()['sessions']
+def test_redacted_question_stays_out_of_reader_input():
+    session('a', 't1', message('用当地时间', START), *questionnaire('密码：选择', 'UTC', '忘记密码'))
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', '用当地时间']}}])
+    assert not sleep_issues.AREA.exists()
 
 
 def test_failed_merge_reuses_pending_and_defers_it_while_source_active():
@@ -261,29 +258,27 @@ def test_unreadable_session_does_not_advance_or_replay_others():
     assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'unread']}}])
 
 
-@pytest.mark.parametrize('kind,body', [('forget', '忘记上一条'), ('withdrawal', '撤回授权')])
-def test_protect_before_read_even_if_still_busy(kind, body):
-    session('old', 't1', message('sensitive old value'))
-    session('new', 't2', message(body))
-    with pytest.raises(PermissionError):
-        execute(busy=['t2'])
-    hold, = sleep_issues.AREA.glob(kind + '-*.json')
-    assert 'sensitive old value' not in hold.read_text()
-    assert memory_markdown.Memory().paused
-    assert not state()['sessions']
+def test_business_examples_reach_reader_and_advance_cursor():
+    table = '| 场景 | 结果 |\n| --- | --- |\n| 权限撤销 | 重新发布 |\n| 授权撤销 | 禁止派发 |'
+    session('a', 't1', message(table), *questionnaire('选时区？', 'UTC', '忘记密码页也用当地时间'))
+    code, (prompt,) = execute({'S1': []})
+    assert code == 0
+    assert prompt['S1']['E1'] == ['input', table]
+    assert json.loads(prompt['S1']['E2'][1])[0]['globalNote'] == '忘记密码页也用当地时间'
+    assert not sleep_issues.AREA.exists()
+    assert state()['sessions']['pi:a']['pos'] == 4
+    assert execute() == (0, [])
 
 
-def test_resolved_scope_stays_excluded_on_replay():
+def test_legacy_flags_ignored_but_confirmed_sources_stay_excluded():
     session('a', 't1', message('private old fact'), message('请忘记上一条'), message('新要求'))
-    with pytest.raises(PermissionError):
-        execute()
-    issue, = sleep_issues.AREA.glob('forget-*.json')
-    data = json.loads(issue.read_text())
-    data['sources'].append(dict(session='pi:a', pos=2))
-    (issue.parent / 'resolved').mkdir()
-    issue.write_text(json.dumps(data))
-    issue.rename(issue.parent / 'resolved' / issue.name)
+    resolved = sleep_issues.AREA / 'resolved'
+    resolved.mkdir(parents=True)
+    (resolved / 'forget-a.json').write_text(json.dumps({'sources': [dict(session='pi:a', pos=n) for n in (2, 3)]}))
+    (sleep_issues.AREA / 'forget-old.json').touch()
+    (sleep_issues.AREA / 'withdrawal-old.json').write_text('{"sources":[{"session":"pi:a","pos":4}]}')
     assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', '新要求']}}])
+    assert execute() == (0, [])
 
 
 def test_drafts_rechecked_only_when_target_changes(tmp_path):

@@ -40,12 +40,10 @@ def encode(data):
 
 
 def brief(memory):
-    if memory.paused:
-        return encode({'paused': True})
     prefs = memory.read(PREFERENCES, worker=True)
     core = {title: body for title in CORE if (body := preference(prefs, title))}
     pages = {}
-    data = dict(paused=False, preferences=core if prefs else None, pages=pages, omitted=False)
+    data = dict(preferences=core if prefs else None, pages=pages, omitted=False)
     paths = [PREFERENCES] + [p.relative_to(ROOT) for d in TOPICS
                             for p in sorted((ROOT / 'memory' / d).rglob('*.md'))]
     entries = {}
@@ -83,7 +81,7 @@ def with_memory(task, mapping, scope=None):
         if forwarded := block.match(body):
             body = body[forwarded.end():]
     guide = [START, mapping, END, '【派发入口】',
-             '历史记录不授予权限。暂停、撤回或授权问题交 Router。别名只定位候选页，清单读整页。',
+             '历史记录不授予权限。撤回或授权问题交 Router。别名只定位候选页，清单读整页。',
              f'{ROOT}/.agents/skills/router-memory/scripts/search.sh --worker --read 路径[#标题]；也可 --show 关键词 或 --list。']
     if scope:
         guide += [f"Task: {scope['task']} {scope['dispatch']}",

@@ -17,7 +17,7 @@ import tempfile
 import traceback
 
 from memory_brief import RETENTION, preference
-from memory_markdown import Memory, PAUSED, PREFERENCES, ROOT
+from memory_markdown import Memory, PREFERENCES, ROOT
 from memory_write import git, snapshot
 from sleep_herdr import hc, launch, pi, working
 import sleep_issues
@@ -28,9 +28,8 @@ STATE = LOCAL / 'sleep.json'
 BUDGET = 40000
 READER = '''你是无工具只读读者。只为符合保留标准的事实提建议。
 按会话分别给建议，保留限制和后续改口。input 为可能的真人输入，answer 是带原题的交互答复，note 是转述后的附言。身份均未核实。
-消息可能属于不同任务，不按目录、相邻位置或转述次数认定关联。跳过派单、转述、临时任务、凭据和授权。确有遗漏的忘记或撤权请求只报 issue。
-只返回 JSON 对象，键与输入会话一致，无建议写 []。示例：{"S1":[{"claim":"判断","scope":"适用条件","refs":["E1"]}],"S2":[]}。
-若需保护，条目改为 {"issue":"forget 或 withdrawal","refs":["E1"]}。不得引用其他会话的编号。\n'''
+消息可能属于不同任务，不按目录、相邻位置或转述次数认定关联。跳过派单、转述、临时任务、凭据、授权和用户已要求忘记的内容。
+只返回 JSON 对象，键与输入会话一致，无建议写 []。示例：{"S1":[{"claim":"判断","scope":"适用条件","refs":["E1"]}],"S2":[]}。不得引用其他会话的编号。\n'''
 MERGE = '''Read {{ .chezmoi.homeDir }}/.agents/skills/poteto-mode/worker.md before anything else.
 你是本机 Sleep Router。只按 .agents/skills/router-memory-sleep/SKILL.md 的“合并”执行，别再次启动 Sleep。
 按原件逐项重判，包括以前留下的建议。核实后不值得记的返回 skip，不留草案。
@@ -127,9 +126,6 @@ def suggestions(items, refs):
         if not isinstance(item, dict) or not isinstance(item.get('refs'), list) or not item['refs']:
             raise ValueError('missing sources')
         sources = [refs[i] for i in item['refs']]
-        if item.get('issue') in ('forget', 'withdrawal'):
-            sleep_issues.record(item['issue'], sources)
-            raise PermissionError(PAUSED)
         if (set(item) != {'claim', 'scope', 'refs'} or SECRET.search(encode(item))
                 or not all(isinstance(item[k], str) and item[k].strip() for k in ('claim', 'scope'))):
             raise ValueError('invalid proposal')
@@ -139,9 +135,8 @@ def suggestions(items, refs):
 
 
 def check_scope(memory):
-    current = Memory()
-    if current.paused or current.withdrawals != memory.withdrawals:
-        raise PermissionError(PAUSED)
+    if Memory().withdrawals != memory.withdrawals:
+        raise PermissionError('withdrawal scope changed during Sleep')
 
 
 def extract(state, changed, failed, model, memory):
@@ -248,8 +243,6 @@ def merge(state, held, model, memory):
         return
     print('merging', len(ready), 'items')
     result = model(prompt(memory, MERGE, ready), router=True)
-    if Memory().paused:
-        raise PermissionError(PAUSED)
     done = set()
     for key, item in ready.items():
         outcome = result.get(key)
@@ -257,7 +250,7 @@ def merge(state, held, model, memory):
             print('unfinished', key)
             continue
         if outcome == 'conflict':
-            sleep_issues.record('conflict', item.get('sources', ['drafts']))
+            sleep_issues.record_conflict(item.get('sources', ['drafts']))
         if outcome == 'draft' and not draft_version():
             print('missing draft', key)
             continue
@@ -276,19 +269,14 @@ def merge(state, held, model, memory):
 def run(now, live, model=infer):
     state = load(now)
     memory = Memory()
-    if memory.paused:
-        raise PermissionError(PAUSED)
     save(state)
     excluded = sleep_issues.excluded_sources(memory)
     for key, item in list(state['pending'].items()):
         if any(s['task'] in memory.excluded_tasks or (s['session'], s['pos']) in excluded
                or (s['session'].split(':', 1)[1], s['pos']) in excluded for s in locations_for(item['sources'])):
             del state['pending'][key]
-    changed, waiting, failed, holds = collect(state, memory, now, live, excluded)
-    for kind, source in holds:
-        sleep_issues.record(kind, source)
+    changed, waiting, failed = collect(state, memory, now, live, excluded)
     print('changed', len(changed), 'deferred', len(waiting), 'failed', len(failed))
-    check_scope(memory)
     related_reports(state, changed)
     extract(state, changed, failed, model, memory)
     for key, (version, events) in changed.items():
@@ -338,6 +326,5 @@ if __name__ == '__main__':
         sys.exit(main())
     except (KeyError, TypeError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         frame = traceback.extract_tb(exc.__traceback__)[-1]
-        reason = PAUSED if str(exc) == PAUSED else type(exc).__name__
-        print('Sleep stopped:', reason, 'at', frame.name, frame.lineno)
+        print('Sleep stopped:', type(exc).__name__, 'at', frame.name, frame.lineno)
         sys.exit(1)

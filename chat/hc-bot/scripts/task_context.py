@@ -90,8 +90,6 @@ def messages(key, path, excluded, *, first_input=False):
 
 class Maps:
     def __init__(self, memory, live):
-        if memory.paused:
-            raise ValueError('memory paused')
         self.pages = {p.stem: page for p, page in memory.tasks.items()
                       if p.stem not in memory.excluded_tasks and page.meta.get('id') == p.stem}
         self.excluded = excluded_sources(memory) | memory.withdrawn_sources

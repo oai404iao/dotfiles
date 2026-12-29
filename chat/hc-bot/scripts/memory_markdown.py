@@ -22,7 +22,6 @@ PRIVATE = re.compile(
     re.I,
 )
 SECRET = re.compile(r'(?:密码|密钥|令牌|password|secret|token|api[ _-]?key)\s*[:=：]|bearer\s+\S+|sk-[a-z0-9]{12,}', re.I)
-PAUSED = '撤回或忘记范围待核实，暂停记忆读取。请 Router 核对 blocked 和 .local/sleep-issues/。'
 
 
 @dataclass
@@ -116,41 +115,33 @@ class Memory:
         self.withdrawals = {}
         self.withdrawn_sources = set()
         self.tasks = {}
-        self.paused = True
-        try:
-            issues = self.root / '.local/sleep-issues'
-            if issues.resolve() != issues or (issues.exists() and any(
-                p.name.startswith(('forget-', 'withdrawal-')) and p.suffix == '.json'
-                for p in issues.iterdir()
-            )):
-                return
-            tasks = task_directory(self.root)
-            if tasks.resolve() != tasks:
-                return
-            for file in tasks.iterdir() if tasks.exists() else ():
-                if file.suffix != '.md' or file.is_symlink():
-                    continue
-                path = file.relative_to(self.root)
-                text = file.read_text(encoding='utf-8')
+        tasks = task_directory(self.root)
+        if tasks.resolve() != tasks:
+            raise ValueError('expected local task directory')
+        for file in tasks.iterdir() if tasks.exists() else ():
+            if file.suffix != '.md' or file.is_symlink():
+                continue
+            path = file.relative_to(self.root)
+            text = file.read_text(encoding='utf-8')
+            try:
                 page = parse(path, text)
-                if not page.title.startswith('撤回待处理'):
-                    self.tasks[path] = page
-                    continue
-                self.withdrawals[file.name] = sha256(text.encode()).hexdigest()
-                self.withdrawn_sources.add(str(page.meta.get('source', '')))
-                target = re.search(r'^待处理原文位置：(.+)$', text, re.M)
-                if target:
-                    location = Path(target[1].strip())
-                    if location.parent in (TASKS, LEGACY_TASKS) and location.suffix == '.md':
-                        self.excluded_tasks.add(location.stem)
-                    elif re.fullmatch(r'task-[\w-]+', str(location)):
-                        self.excluded_tasks.add(location.name)
-            self.paused = False
-        except (OSError, UnicodeError, RuntimeError, ValueError, yaml.YAMLError):
-            return
+            except yaml.YAMLError:
+                raise ValueError(f'invalid task metadata: {path}') from None
+            if not page.title.startswith('撤回待处理'):
+                self.tasks[path] = page
+                continue
+            self.withdrawals[file.name] = sha256(text.encode()).hexdigest()
+            self.withdrawn_sources.add(str(page.meta.get('source', '')))
+            target = re.search(r'^待处理原文位置：(.+)$', text, re.M)
+            if target:
+                location = Path(target[1].strip())
+                if location.parent in (TASKS, LEGACY_TASKS) and location.suffix == '.md':
+                    self.excluded_tasks.add(location.stem)
+                elif re.fullmatch(r'task-[\w-]+', str(location)):
+                    self.excluded_tasks.add(location.name)
 
     def read(self, path, *, worker):
-        if self.paused or (worker and not worker_topic(path)):
+        if worker and not worker_topic(path):
             return None
         if path in self.tasks:
             if path.stem in self.excluded_tasks:

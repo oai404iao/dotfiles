@@ -168,7 +168,7 @@ def recover(address, parent):
         sys.exit("Not the original idle, unsent terminal; inspect hc get/read")
 
     memory = Memory()
-    if (memory.paused or memory.withdrawals != packet.get('withdrawals')
+    if (memory.withdrawals != packet.get('withdrawals')
             or recovery_digest(memory, brief(memory)) != packet.get('map_sha256')):
         pending.rename(pending.with_suffix('.stopped'))
         sys.exit('停用旧包：记忆地图或撤回范围已变或无法核实。核清后按新任务派发。')

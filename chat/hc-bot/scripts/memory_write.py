@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 from check_hc_bot import _expected_topic_types, check_topic
-from memory_markdown import Memory, PAUSED
+from memory_markdown import Memory
 
 
 def snapshot(path, *, private=False):
@@ -177,8 +177,6 @@ def versioned(root, path, mode, expected=None):
                 raise ValueError('private file must be ignored and untracked')
         elif mode == 'night':
             memory = Memory(root)
-            if memory.paused:
-                raise ValueError(PAUSED)
             commit, base = night_base(root, path, current)
             holds = json.dumps(memory.withdrawals, sort_keys=True)
             version = digest(os.fsencode(path) + b'\0' + f'{commit}:{version}:{holds}'.encode())

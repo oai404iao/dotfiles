@@ -57,11 +57,11 @@ uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py run --task "$task" 
 uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py recover tID --confirmed-unsent
 ```
 
-`recover` 只原样重放一次。记忆暂停、撤回登记或地图变更时，脚本停用旧包。缺少范围记录的旧版包也不能恢复。先核清范围，再按新任务派发，不要粘贴旧包。
+`recover` 只原样重放一次。撤回登记、停用范围或地图变更时，脚本停用旧包。缺少范围记录的旧版包也不能恢复。先核清范围，再按新任务派发，不要粘贴旧包。
 
 ## 记忆地图
 
-`dispatch.py run` 在用户消息前附一份最多 4,000 字符的只读 JSON 地图，工具说明另列。`paused` 表示暂停读取，`omitted` 表示有未列出的条目，`preferences` 为 null 时请 Router 核对。首条只有 READY 时也加载。下游从本机重新生成，勿把上级地图粘进用户消息。角色经验只按模板读一次。
+`dispatch.py run` 在用户消息前附一份最多 4,000 字符的只读 JSON 地图，工具说明另列。`omitted` 表示有未列出的条目，`preferences` 为 null 时请 Router 核对。首条只有 READY 时也加载。下游从本机重新生成，勿把上级地图粘进用户消息。角色经验只按模板读一次。
 
 核心偏好取自 `memory/user/preferences.md`，角色经验取自 `bots/<角色>/MEMORY.md`。项目索引、机器和通用经验按目录名、文件名、`keywords` 列表和小节标题匹配。
 
@@ -73,7 +73,7 @@ s=~/chat/hc-bot/.agents/skills/router-memory/scripts/search.sh
 "$s" --worker --show 关键词
 ```
 
-Worker 用 `--worker`，不读个人画像、任务、Journal 和私有证据。若提示暂停或原文不可用，交 Router 核实，不绕过检查查文件或旧缓存。
+Worker 用 `--worker`，不读个人画像、任务、Journal 和私有证据。原文不可用时交 Router 核实，不绕过检查查文件或旧缓存。
 
 普通 `hc send` 不附地图。记忆改过、收到纠正、上下文压缩后缺地图或路径失效时，运行 `uv run --no-project python ~/chat/hc-bot/scripts/dispatch.py brief` 刷新。
 

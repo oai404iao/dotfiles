@@ -70,6 +70,8 @@ def test_literal_flag(tmp_path):
 
 def test_sections_and_history(tmp_path):
     sample(tmp_path)
+    (tmp_path / '.local/sleep-issues').mkdir()
+    (tmp_path / '.local/sleep-issues/forget-x.json').touch()
     page = tmp_path / 'memory/projects/local/test.md'
     page.write_text('---\nkeywords: [OMP, 工具链]\nsource: S19\n---\n# 工具\n## 本机\nOMP 已启用\n## 生产\nOMP 未启用\n## 其他\n不相关\n')
     hits = search(tmp_path, '--show', '--project', 'local', 'OMP')
@@ -115,6 +117,8 @@ def test_evidence_ranks_joint_matches_and_keeps_source_lines(tmp_path):
 
 def test_no_worker_private_sources_or_stopped_content(tmp_path):
     sample(tmp_path)
+    (tmp_path / '.local/sleep-issues').mkdir()
+    (tmp_path / '.local/sleep-issues/withdrawal-x.json').touch()
     page = 'memory/projects/local/index.md'
     (tmp_path / page).write_text('---\nkeywords: [项目别名]\n---\n# 项目\n## 正常\n可见\n## 旧权限\n停用值\n### 附加\n停用值\n')
     (tmp_path / '.local/tasks/block.md').write_text(
@@ -132,11 +136,6 @@ def test_no_worker_private_sources_or_stopped_content(tmp_path):
     assert 'task-old.md' not in search(tmp_path, '--all', '--show', '可见', '停用')
     worker = search(tmp_path, '--worker', 'OMP')
     assert 'profile' not in worker and '任务' not in worker and 'memory.md' not in worker
-    (tmp_path / '.local/sleep-issues').mkdir()
-    (tmp_path / '.local/sleep-issues/forget-x.json').touch()
-    for args in [('--all', '--show', '可见'), ('--worker', '--read', page), ('--journal', 'OMP')]:
-        result = subprocess.run([tmp_path / ENTRY, *args], text=True, capture_output=True)
-        assert result.returncode != 0 and '暂停' in result.stderr and '可见' not in result.stdout
 
 
 def test_read_includes_visible_descendants_but_not_peers(tmp_path):

@@ -235,10 +235,7 @@ def test_brief_does_not_copy_private_material_or_follow_links(home):
     )
     preview = invoke('brief', 'linked', 'box', 'profile').stdout
     assert 'box.md' in preview and '机器备注' not in preview and '不要复制' not in preview
-    assert '历史记录不授予权限' not in preview and not json.loads(preview)['paused']
-    Path('.local/sleep-issues').mkdir()
-    Path('.local/sleep-issues/forget-test.json').touch()
-    assert json.loads(invoke('brief', 'box').stdout) == {'paused': True}
+    assert '历史记录不授予权限' not in preview and 'paused' not in json.loads(preview)
 
 
 def test_brief_budget_never_truncates_task(home):
@@ -285,14 +282,21 @@ def test_rebootstrap_uses_verified_role_and_fresh_map(home):
     assert sum(c[0] == 'send' for c in calls()) == 1
 
 
-@pytest.mark.parametrize('change', ['forget', 'withdrawal', 'blocked', 'missing'])
-def test_recovery_stops_on_invalidation(home, change):
+def test_legacy_flags_do_not_invalidate_map_or_recovery(home):
+    preview = invoke('brief').stdout
     assert 'unsent' in invoke(*RUN).stdout
     Path('.local/sleep-issues').mkdir()
+    Path('.local/sleep-issues/forget-1.json').touch()
+    Path('.local/sleep-issues/withdrawal-1.json').touch()
+    assert invoke('brief').stdout == preview
+    assert 'recovered' in invoke(*RECOVER).stdout
+
+
+@pytest.mark.parametrize('change', ['blocked', 'missing'])
+def test_recovery_stops_on_invalidation(home, change):
+    assert 'unsent' in invoke(*RUN).stdout
     Path('.local/tasks').mkdir()
     changes = {
-        'forget': Path('.local/sleep-issues/forget-1.json').touch,
-        'withdrawal': Path('.local/sleep-issues/withdrawal-1.json').touch,
         'blocked': lambda: Path('.local/tasks/revoked.md').write_text(
             '---\nstatus: blocked\n---\n# 撤回待处理：限制\n待处理原文位置：memory/user/preferences.md#回复语言\n'),
         'missing': Path('memory/user/preferences.md').unlink,
@@ -382,6 +386,8 @@ def register(sid, terminal, parent, role, messages):
 
 
 def test_context_follows_scoped_dispatches_not_terminals(task_home, monkeypatch):
+    Path('.local/sleep-issues').mkdir()
+    Path('.local/sleep-issues/withdrawal-pending.json').touch()
     assert invoke('link', 'alpha', 'm1', 'm2').returncode == 0
     assert invoke('link', 'alpha', 'm4').returncode == 0
     assert invoke(*RUN, '--task', 'alpha', task='--- 用户原话 ---\n纠正').returncode == 0
@@ -430,9 +436,6 @@ def test_link_and_read_recheck_privacy(task_home, monkeypatch):
     assert invoke('context', 'alpha', '--read', 'pi:root:m2').returncode == 0
     Path('.local/tasks/withdrawn.md').write_text('# 撤回待处理：范围\n待处理原文位置：.local/tasks/alpha.md\n')
     assert invoke('context', 'alpha').returncode != 0
-    (resolved.parent / 'forget-pending.json').touch()
-    assert invoke('context', 'alpha').returncode != 0
-    assert invoke('tasks').returncode != 0
 
 
 def test_link_binds_resumed_worker_not_last_distinct_session(task_home, monkeypatch):
