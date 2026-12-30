@@ -103,15 +103,19 @@ secrets/
 # Retained agent scratch work is machine-local mutable state.
 .local/state/agents/tmp/
 
-# hc-bot runtime state, local credentials, and git history remain machine-local.
+# hc-bot owns its checkout and these role templates.
 .local/state/hc-bot/session-index.jsonl
-chat/hc-bot/.git/
-chat/hc-bot/.agents/plugins/
-chat/hc-bot/memory/active-tasks/
-chat/hc-bot/memory/active-tasks.md
-chat/hc-bot/sudo-password.local
-chat/hc-bot/tmp/
-chat/hc-bot/**/__pycache__/
+chat/hc-bot/
+.config/herdr-core/templates/architect.md
+.config/herdr-core/templates/builder.md
+.config/herdr-core/templates/clarifier.md
+.config/herdr-core/templates/curator.md
+.config/herdr-core/templates/frontend.md
+.config/herdr-core/templates/integrator.md
+.config/herdr-core/templates/orchestrator.md
+.config/herdr-core/templates/reviewer.md
+.config/herdr-core/templates/scout.md
+.config/herdr-core/templates/watcher.md
 
 # Shell dependency checkouts and generated state are not source configuration.
 .oh-my-zsh/**/.git/
