@@ -1,11 +1,9 @@
-"""Run Sleep and its single-turn Pi jobs in hc, with optional Herdr display."""
+"""Start interactive Sleep terminals in hc, with optional Herdr display."""
 
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 
 from memory_markdown import ROOT
@@ -73,61 +71,29 @@ def wait_for_pane(address):
         time.sleep(0.1)
 
 
-def launch(lock):
-    space, tab, placeholder = placement()
+def launch(sessions, *, ids=None):
+    worker = 'Read ' + str(Path.home() / '.agents/skills/poteto-mode/worker.md') + ' before anything else.'
+    guide = '.agents/skills/router-memory-sleep/SKILL.md'
+    command = ['pi', '--session-dir', sessions, '--no-extensions', '--no-mcp', '--no-approve',
+               '--no-skills', '--no-context-files']
+    args = ['--bg', '--rm', '--cwd', ROOT]
+    placeholder = None
+    if ids:
+        prompt = f'你是本轮 Sleep Reader，只按 {guide} 的 Reader 小节执行。分配编号：{" ".join(ids)}。'
+    else:
+        space, tab, placeholder = placement()
+        args += ['--no-parent', '--name', 'sleep-' + sessions.name.lower().replace('.', '-'),
+                 '--label', 'herdr.space=' + space, '--label', 'herdr.tab=' + tab]
+        prompt = f'你是本轮 Sleep Memory 协调者。只在当前目录按 {guide} 的 Memory 小节执行，不要重新启动 Sleep。'
     try:
-        result = hc('run', '--bg', '--rm', '--no-parent', '--cwd', ROOT, '--name', 'sleep',
-                    '--label', 'herdr.space=' + space, '--label', 'herdr.tab=' + tab,
-                    '--', sys.executable, '-u', 'scripts/sleep.py', '--run')
-        lock.close()
-        print('Sleep terminal:', result['address'], flush=True)
+        result = hc('run', *args, '--', *command, worker + '\n' + prompt)
         if placeholder:
             wait_for_pane(result['address'])
+        return result['address']
     finally:
         if placeholder:
-            hc('kill', placeholder)
-            hc('rm', placeholder)
-
-
-def working(app, title):
-    print(f'\033]7501;state=working:app={app}\007\033]2;{title}\007{title}', flush=True)
-
-
-def pi(prompt, router):
-    role = 'Merger' if router else 'Reader'
-    seconds = 3600 if router else 600
-    tools = ['--tools', 'read,bash'] if router else ['--no-tools']
-    # Anonymous files keep the private prompt and event stream off argv, screen and disk.
-    with tempfile.TemporaryFile(dir='/dev/shm') as source, tempfile.TemporaryFile(dir='/dev/shm') as reply:
-        source.write(prompt.encode())
-        source.flush()
-        fd = Path('/proc') / str(os.getpid()) / 'fd'
-        result = hc('run', '--bg', '--rm', '--no-notify', '--cwd', ROOT, '--name', 'sleep-' + role.lower(),
-                    '--', sys.executable, '-u', __file__, role,
-                    fd / str(source.fileno()), fd / str(reply.fileno()),
-                    'pi', '-p', '--mode', 'json', '--model', 'openai/gpt-6.3-astra', '--thinking', 'medium',
-                    '--no-session', '--no-extensions', '--no-mcp', '--no-skills', '--no-context-files',
-                    '--no-prompt-templates', '--no-themes', '--no-approve', *tools)
-        address = result['address']
-        print(role, address)
-        try:
-            end = hc('wait', address, '--timeout', str(seconds), timeout=seconds + 10)
-            if not end['ended']:
-                raise RuntimeError('Pi interrupted')
-        except (KeyError, ValueError, RuntimeError, OSError, subprocess.SubprocessError):
-            subprocess.run(['hc', 'kill', address], capture_output=True, timeout=10)
-            raise
-        if end['exit_code'] != 0:
-            raise RuntimeError('Pi failed')
-        return reply.read().decode()
-
-
-if __name__ == '__main__':
-    os.umask(0o077)
-    role, source, reply, *argv = sys.argv[1:]
-    working('pi', 'Sleep ' + role)
-    with open(source, 'rb') as src, open(reply, 'wb') as dst, open(os.devnull, 'wb') as err:
-        os.dup2(src.fileno(), 0)
-        os.dup2(dst.fileno(), 1)
-        os.dup2(err.fileno(), 2)
-    os.execvp(argv[0], argv)
+            try:
+                hc('kill', placeholder, timeout=3)
+                hc('rm', placeholder, timeout=3)
+            except APP_ERRORS as exc:
+                print('Sleep display cleanup:', placeholder, type(exc).__name__, file=sys.stderr)

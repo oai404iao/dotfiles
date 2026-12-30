@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from contextlib import redirect_stderr
-from datetime import datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 import io
 import json
@@ -10,12 +10,12 @@ import re
 import sys
 
 from memory_markdown import ROOT
+from sleep_issues import excluded_sources
 
 sys.path.insert(0, str(ROOT / '.agents/skills/router-retro/scripts'))
 import collect_sessions as retro
 from collect_sessions import agy_history, common, pi_history
 
-QUIET = timedelta(minutes=10)
 SECRET = re.compile(common.SENSITIVE.pattern + r'|://[^/\s:]+:[^/\s]+@|'
     r'(?:token|password|secret|api[_-]?key|密码|密钥|口令|回执码)["\']?\s*(?:是|为|\s)|'
     r'\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{12,}', re.I)
@@ -62,9 +62,9 @@ def stamp(path):
 
 class Tasks:
     def __init__(self, memory, sessions, now):
+        self.blocked = memory.excluded_tasks
         self.work = defaultdict(set)
         self.parents = {}
-        self.pages = {path.stem: page for path, page in memory.tasks.items()}
         for path, page in memory.tasks.items():
             for worker in page.meta.get('workers') or []:
                 self.work[worker].add(path.stem)
@@ -80,24 +80,9 @@ class Tasks:
             seen.add(terminal)
             ids = self.work.get(terminal)
             terminal = self.parents.get(terminal)
+        if ids and ids & self.blocked:
+            return next(iter(ids & self.blocked))
         return next(iter(ids)) if ids and len(ids) == 1 else None
-
-    def link_reports(self, events):
-        reports = defaultdict(list)
-        for source, _ in events:
-            page = self.pages.get(source['task'])
-            if (source['kind'] == 'report' and page and source['terminal'] and page.meta.get('router') == source['terminal']
-                    and source['sender'] in (page.meta.get('workers') or [])):
-                reports[source['task']].append(source)
-        if not reports:
-            return
-        for source, text in events:
-            if source['kind'] != 'input' or source['task']:
-                continue
-            matches = [task for task, page in self.pages.items() if page.meta.get('router') == source['terminal']
-                       and page.title and page.title in text]
-            if len(matches) == 1 and matches[0] in reports:
-                source['reports'] = reports[matches[0]]
 
 
 def inputs(row):
@@ -145,72 +130,109 @@ def event_marker(pos, text, question):
     return marker
 
 
-def collect(state, memory, now, live, excluded, report, *, observed=None):
-    start = datetime.fromisoformat(state['since'])
-    sessions, files = registry(), locations(headers=True)
-    report['sessions']['missing'] = len(sessions.keys() - files.keys())
-    tasks = Tasks(memory, sessions, now)
-    known = sessions.keys() | state['sessions'].keys() | state.get('later', {}).keys()
-    known.update(key for group in state.get('refused', []) for key in group)
-    known.update(s['session'] for item in state['pending'].values() for s in item['sources'])
-    latest = {r['terminal']: key for key, r in sorted(sessions.items(), key=lambda x: str(x[1].get('ts', '')))
-              if key in files}
-    changed, waiting, failed = {}, set(), set()
-    for key, path in files.items():
-        meta = sessions.get(key, {})
-        old = state['sessions'].get(key, {})
-        terminal = meta.get('terminal')
-        if meta.get('name') in ('cron-sleep', 'cron-deep-sleep', 'sleep'):
-            continue
-        if path is not None and key.startswith('pi:'):
+def pending_sources(item):
+    for source in item['sources']:
+        yield source
+        yield from source.get('reports', [])
+
+
+def read_digests(later, pos):
+    value = later.get(str(pos), [])
+    return [value] if isinstance(value, str) else value
+
+
+def refused(markers, event):
+    for old in markers:
+        if old['pos'] == event['pos'] and old['digest'] == event['digest']:
+            return True
+        if (old.get('question') == event.get('question')
+                and set(old.get('prompts', [])) & set(event.get('prompts', []))):
+            return True
+    return False
+
+
+class Window:
+    def __init__(self, state, until, memory):
+        self.state = state
+        self.start = datetime.fromisoformat(state['since'])
+        self.until = until
+        self.sessions = registry()
+        self.files = locations(headers=True)
+        self.tasks = Tasks(memory, self.sessions, until)
+        self.excluded = excluded_sources(memory)
+        self.blocked = memory.excluded_tasks
+        self.holds = defaultdict(list)
+        for group in state.get('refused', []):
+            for key, markers in group.items():
+                self.holds[key].extend(markers)
+        sources = {name: list(pending_sources(item)) for name, item in state['pending'].items()}
+        self.excluded.update((s['session'], s['pos']) for group in sources.values() for s in group
+                             if s.get('task') in self.blocked)
+        known = (self.sessions.keys() | state['sessions'].keys() | state.get('later', {}).keys()
+                 | self.holds.keys() | {s['session'] for group in sources.values() for s in group})
+        for key, path in self.files.items():
+            if not path or not key.startswith('pi:'):
+                continue
             name = pi_history.filename_id(path)
             alias = 'pi:' + name
             if alias != key:
-                excluded.update({(key, pos) for sid, pos in excluded if sid in (name, alias)})
                 if alias in known:
-                    path = None
-        if path is None:
-            report['errors'].append(dict(stage='collect', session=key, error='identity_conflict'))
-            failed.add(key)
-            continue
-        try:
-            version = stamp(path)
-            if old.get('stamp') == version or max(version) < start.timestamp() * 1e9:
+                    self.files[key] = None
+                else:
+                    self.excluded.update({(key, pos) for sid, pos in self.excluded if sid in (name, alias)})
+        self.inactive = set()
+        self.review = defaultdict(set)
+        for name, group in sources.items():
+            if any(is_excluded(self.excluded, s['session'], s['pos'], s.get('question')) for s in group):
+                self.inactive.add(name)
                 continue
-            parse = pi_history.parse_pi_file if key.startswith('pi:') else agy_history.parse_agy_db
-            with redirect_stderr(io.StringIO()) as errors:
-                row = parse(path, now.tzinfo, collect_events=True, window=(start, now))
-            if row and row['is_subagent']:
+            for s in group:
+                self.review[s['session']].add(s['pos'])
+
+    def session(self, key, *, changed_only=False):
+        path = self.files.get(key)
+        if not path:
+            raise ValueError('missing or ambiguous session')
+        parse = pi_history.parse_pi_file if key.startswith('pi:') else agy_history.parse_agy_db
+        old = self.state['sessions'].get(key, {})
+        version = stamp(path)
+        if changed_only and key not in self.review and key not in self.holds:
+            if old.get('stamp') == version or max(version) < self.start.timestamp() * 1e9:
+                return None
+        with redirect_stderr(io.StringIO()) as errors:
+            row = parse(path, self.until.tzinfo, collect_events=True,
+                        window=(self.start, datetime.max.replace(tzinfo=self.until.tzinfo)))
+        if errors.getvalue() or not row or row['id'] != key.split(':', 1)[1] or stamp(path) != version:
+            raise ValueError('incomplete session')
+        if row['is_subagent']:
+            return None
+        meta = self.sessions.get(key, {})
+        terminal = meta.get('terminal')
+        later = self.state.get('later', {}).get(key, {})
+        times = [event['ts'] for event in row['events'] if datetime.fromisoformat(event['ts']) < self.until]
+        info = dict(session=key, terminal=terminal, parent=meta.get('parent'), role=meta.get('role'),
+                    start=min(times, default=None), end=max(times, default=None), held=[], events=[])
+        texts = []
+        for n, kind, text, ts, sender, question in inputs(row):
+            # A cursor must not jump over a future event, even if the clock moves back.
+            if datetime.fromisoformat(ts) >= self.until:
+                version = None
+                break
+            marker = event_marker(n, text, question)
+            if refused(self.holds.get(key, ()), marker):
+                info['held'].append(n)
                 continue
-            if errors.getvalue() or not row or row['id'] != key.split(':', 1)[1] or stamp(path) != version:
-                raise ValueError('incomplete session')
-            end = row['_last_dt']
-            events = []
-            for n, kind, text, ts, sender, question in inputs(row):
-                if observed is not None and key in observed and kind != 'report':
-                    observed[key].append(event_marker(n, text, question))
-                if n <= old.get('pos', -1) or is_excluded(excluded, key, n, question):
-                    continue
-                source = dict(session=key, pos=n, time=ts, kind=kind, terminal=terminal,
-                              parent=meta.get('parent'), role=meta.get('role'), sender=sender,
-                              task=tasks.lookup(sender or terminal, '' if kind == 'answer' else text), question=question)
-                if source['task'] in memory.excluded_tasks:
-                    continue
-                if kind == 'report' or not SECRET.search(text):
-                    events.append((source, text))
-            if (max(version) >= now.timestamp() * 1e9 or (end and now - end < QUIET)
-                    or (latest.get(terminal) == key and terminal in live)):
-                waiting.add(key)
-                report['sessions']['deferred'] += 1
-                waiting.update(s['task'] for s, _ in events if s['task'])
+            review = n in self.review.get(key, ())
+            if not review and (n <= old.get('pos', -1) or marker['digest'] in read_digests(later, n)):
                 continue
-            tasks.link_reports(events)
-            changed[key] = (version, events)
-        except (ValueError, LookupError, AttributeError, TypeError, OSError, OverflowError) as exc:
-            print('unread', key, type(exc).__name__)
-            report['errors'].append(dict(stage='collect', session=key, error=type(exc).__name__))
-            failed.add(key)
-    for key in failed:
-        if task := tasks.lookup(sessions.get(key, {}).get('terminal'), ''):
-            waiting.add(task)
-    return changed, waiting, failed
+            task = self.tasks.lookup(sender or terminal, '' if kind == 'answer' else text)
+            if (task in self.blocked or is_excluded(self.excluded, key, n, question)
+                    or SECRET.search(text)):
+                continue
+            # Receipts are delivery hints, never a second copy of the conversation.
+            body = '' if kind == 'report' else text
+            info['events'].append(dict(marker, time=ts, task=task, sender=sender, kind=kind,
+                                       chars=len(body), review=review))
+            texts.append(body)
+        info['stamp'] = version
+        return info, texts
