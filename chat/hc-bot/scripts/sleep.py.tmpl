@@ -22,11 +22,17 @@ from memory_markdown import Memory, PREFERENCES, ROOT
 from memory_write import git, snapshot
 from sleep_herdr import hc, launch, pi, working
 import sleep_issues
-from sleep_sessions import SECRET, collect, locations, stamp
+from sleep_sessions import SECRET, collect, event_marker, fingerprint, is_excluded, locations, stamp
 
 LOCAL = ROOT / '.local'
 STATE = LOCAL / 'sleep.json'
 BUDGET = 40000
+POLICY_MARKERS = (
+    r'cybersecurity|cyber.?security|cyber activity|cyber safety|cyber risk|cybersecurity activity|trusted access for cyber|/cyber',
+    r'flagged|restricted|unsafe|violat|disallow|prohibited|high.risk|suspicious|safeguard|traffic|unusual activity|deactivat',
+    r'organization|organisation|subscription|entitlement|workspace|upgrade|permission',
+    r'account|authentication|login|sign in|not permitted|access denied|authorized|access has been',
+)
 READER = '''你是无工具只读读者。只为符合保留标准的事实提建议。
 按会话分别给建议，保留限制和后续改口。input 为可能的真人输入，answer 是带原题的交互答复，note 是转述后的附言。身份均未核实。
 消息可能属于不同任务，不按目录、相邻位置或转述次数认定关联。跳过派单、转述、临时任务、凭据、授权和用户已要求忘记的内容。
@@ -73,9 +79,17 @@ def save(state):
     os.replace(file.name, STATE)
 
 
+class ReplyError(ValueError):
+    pass
+
+
+def reply_reason(exc):
+    return str(exc) if isinstance(exc, ReplyError) else type(exc).__name__
+
+
 def unique(pairs):
     if len(dict(pairs)) != len(pairs):
-        raise ValueError('duplicate result')
+        raise ReplyError('duplicate_key')
     return dict(pairs)
 
 
@@ -88,18 +102,28 @@ def parse_reply(stdout, prompt, router):
     for line in stdout.rstrip('\n').split('\n'):
         event = json.loads(line)
         if not router and ('compaction' in event['type'] or event['type'].startswith('tool')):
-            raise ValueError('unexpected reader context')
+            raise ReplyError('unexpected_context')
         if event['type'] == 'message_end':
             messages.append(event['message'])
     users = [m['content'] for m in messages if m['role'] == 'user']
     answer = messages[-1] if messages else {}
-    if (users not in ([prompt], [[{'type': 'text', 'text': prompt}]]) or answer.get('role') != 'assistant'
-            or answer.get('stopReason') != 'stop'):
-        raise ValueError('incomplete Pi turn')
-    text, = [part['text'] for part in answer['content'] if part['type'] == 'text']
-    result = json.loads(text, object_pairs_hook=unique)
+    if users not in ([prompt], [[{'type': 'text', 'text': prompt}]]) or answer.get('role') != 'assistant':
+        raise ReplyError('incomplete_turn')
+    error = answer.get('errorMessage')
+    if (not router and answer.get('stopReason') == 'error' and isinstance(error, str)
+            and all(re.search(marker, error, re.I) for marker in POLICY_MARKERS)):
+        raise ReplyError('policy_refusal')
+    if answer.get('stopReason') != 'stop':
+        raise ReplyError('incomplete_turn')
+    texts = [part['text'] for part in answer['content'] if part['type'] == 'text']
+    if len(texts) != 1:
+        raise ReplyError('text_count')
+    try:
+        result = json.loads(texts[0], object_pairs_hook=unique)
+    except json.JSONDecodeError:
+        raise ReplyError('invalid_json') from None
     if not isinstance(result, dict):
-        raise ValueError('expected object')
+        raise ReplyError('not_object')
     return result
 
 
@@ -121,18 +145,24 @@ def batches(changed):
 
 def suggestions(items, refs):
     if not isinstance(items, list):
-        raise ValueError('invalid session result')
-    proposals = {}
+        raise ReplyError('invalid_session')
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get('refs'), list) or not item['refs']:
-            raise ValueError('missing sources')
-        sources = [refs[i] for i in item['refs']]
-        if (set(item) != {'claim', 'scope', 'refs'} or SECRET.search(encode(item))
+            raise ReplyError('missing_refs')
+        if not all(isinstance(i, str) and i in refs for i in item['refs']):
+            raise ReplyError('unknown_ref')
+        if (set(item) != {'claim', 'scope', 'refs'}
                 or not all(isinstance(item[k], str) and item[k].strip() for k in ('claim', 'scope'))):
-            raise ValueError('invalid proposal')
+            raise ReplyError('invalid_proposal')
+    proposals, filtered = {}, 0
+    for item in items:
+        if SECRET.search(encode(item)):
+            filtered += 1
+            continue
+        sources = [refs[i] for i in item['refs']]
         proposal = dict(claim=item['claim'], scope=item['scope'], sources=sources)
         proposals[sha256(encode(proposal).encode()).hexdigest()[:16]] = proposal
-    return proposals
+    return proposals, filtered
 
 
 def check_scope(memory):
@@ -140,16 +170,56 @@ def check_scope(memory):
         raise PermissionError('withdrawal scope changed during Sleep')
 
 
-def extract(state, changed, failed, model, memory, report):
-    for batch in batches(changed):
+def record_refusal(state, batch):
+    group = {key: [event_marker(s['pos'], text, s.get('question')) for s, text in events]
+             for key, events in batch.items()}
+    refused = state.setdefault('refused', [])
+    if group not in refused:
+        refused.append(group)
+
+
+def refused_positions(original, observed):
+    events = {(m['pos'], m['digest']) for m in original}
+    questions = {(m['question'], digest) for m in original for digest in m.get('prompts', [])}
+    return [m['pos'] for m in observed if (m['pos'], m['digest']) in events
+            or any((m['question'], digest) in questions for digest in m.get('prompts', []))]
+
+
+def hold_refusals(state, changed, observed, report):
+    retained = []
+    held = {}
+    for group in state.get('refused', []):
+        sessions = {}
+        for key in list(group):
+            if key not in changed:
+                continue
+            positions = refused_positions(group[key], observed[key])
+            if not positions:
+                del group[key]
+                continue
+            sessions[key] = positions
+            held.setdefault(key, set()).update(positions)
+        if sessions:
+            report['errors'].append(dict(stage='reader', scope='batch', error='policy_refusal',
+                                         held=True, sessions=sessions))
+        if group:
+            retained.append(group)
+    state['refused'] = retained
+    ready = changed.copy()
+    later = state.setdefault('later', {})
+    for key in changed.keys() & (held.keys() | later.keys()):
+        version, events = changed[key]
+        blocked, read = held.get(key, set()), later.get(key, {})
+        ready[key] = version, [(s, text) for s, text in events if s['pos'] not in blocked
+                               and read.get(str(s['pos'])) != fingerprint(text)]
+    return ready, held
+
+
+def extract(state, ready, held, failed, model, memory, report):
+    for number, batch in enumerate(batches(ready), 1):
         check_scope(memory)
+
         rows = {f'S{i}': k for i, k in enumerate(batch, 1) if k not in failed}
-        for name, key in list(rows.items()):
-            if any(len(encode(text)) > BUDGET for _, text in batch[key]):
-                print('oversized input', key, batch[key][0][0]['pos'])
-                report['errors'].append(dict(stage='reader', session=key, error='oversized', pos=batch[key][0][0]['pos']))
-                failed.add(key)
-                del rows[name]
         if not rows:
             continue
         data, sources = {}, {}
@@ -164,21 +234,33 @@ def extract(state, changed, failed, model, memory, report):
         try:
             result = model(request)
         except (KeyError, TypeError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-            print('reader failed', type(exc).__name__, *rows.values())
-            report['errors'].extend(dict(stage='reader', session=key, error=type(exc).__name__) for key in rows.values())
-            failed.update(rows.values())
+            reason = reply_reason(exc)
+            sessions = {k: [s['pos'] for s, _ in batch[k]] for k in rows.values()}
+            failed.update(sessions)
+            report['errors'].append(dict(stage='reader', scope='batch', batch=number, error=reason, sessions=sessions))
+            if reason == 'policy_refusal':
+                record_refusal(state, {k: batch[k] for k in sessions})
+                save(state)
+            print('reader failed', number, reason, len(sessions))
             continue
         for name, key in rows.items():
             try:
-                proposals = suggestions(result[name], sources[name])
+                if name not in result:
+                    raise ReplyError('missing_session')
+                proposals, filtered = suggestions(result[name], sources[name])
             except (KeyError, ValueError, TypeError) as exc:
                 failed.add(key)
-                print('unread', key, type(exc).__name__)
-                report['errors'].append(dict(stage='reader', session=key, error=type(exc).__name__))
+                report['errors'].append(dict(stage='reader', scope='item', batch=number, session=key,
+                                             error=reply_reason(exc), pos=batch[key][0][0]['pos']))
                 continue
+            report['memory']['filtered'] += filtered
             report['memory']['candidates'] += len(proposals.keys() - state['pending'].keys())
             state['pending'].update(proposals)
-            state['sessions'][key] = dict(pos=batch[key][-1][0]['pos'])
+            if key in held:
+                read = state['later'].setdefault(key, {})
+                read.update({str(s['pos']): fingerprint(text) for s, text in batch[key]})
+            else:
+                state['sessions'][key] = dict(pos=batch[key][-1][0]['pos'])
             save(state)
 
 
@@ -234,13 +316,17 @@ def memory_files():
 
 
 def merge(state, held, model, memory, report):
-    paths = locations()
+    protected = {key for key, item in state['pending'].items()
+                 if any(s['session'] in held or s['task'] in held for s in locations_for(item['sources']))}
+    report['memory']['held'] = len(protected)
+    paths = locations(headers=True) if state['pending'].keys() - protected else {}
     ready = {}
     size = 0
     for key, item in state['pending'].items():
+        if key in protected:
+            continue
         sessions = {s['session'] for s in item['sources']}
-        if (sessions & held or any(s['task'] in held for s in locations_for(item['sources']))
-                or any(k not in paths or stamp(paths[k]) != state['sessions'][k].get('stamp') for k in sessions)):
+        if any(not paths.get(k) or stamp(paths[k]) != state['sessions'].get(k, {}).get('stamp') for k in sessions):
             print('new or missing input; deferred', key)
             continue
         size += len(encode(item))
@@ -290,23 +376,27 @@ def process(state, now, live, model, report):
     memory = Memory()
     save(state)
     excluded = sleep_issues.excluded_sources(memory)
+    observed = {key: [] for group in state.get('refused', []) for key in group}
+    changed, waiting, failed = collect(state, memory, now, live, excluded, report, observed=observed)
     for key, item in list(state['pending'].items()):
-        if any(s['task'] in memory.excluded_tasks or (s['session'], s['pos']) in excluded
-               or (s['session'].split(':', 1)[1], s['pos']) in excluded for s in locations_for(item['sources'])):
+        if any(s['task'] in memory.excluded_tasks or is_excluded(excluded, s['session'], s['pos'], s.get('question'))
+               for s in locations_for(item['sources'])):
             del state['pending'][key]
-    changed, waiting, failed = collect(state, memory, now, live, excluded, report)
     stats = report['sessions']
     print('changed', len(changed), 'deferred', stats['deferred'], 'failed', len(failed), 'missing', stats['missing'])
+    ready, held = hold_refusals(state, changed, observed, report)
     try:
-        related_reports(state, changed)
-        extract(state, changed, failed, model, memory, report)
+        related_reports(state, ready)
+        extract(state, ready, held, failed, model, memory, report)
     finally:
+        failed.update(held)
         stats['failed'] = len(failed)
     for key, (version, events) in changed.items():
         if key in failed:
             waiting.update(s['task'] for s, _ in events if s['task'])
             continue
         cursor = state['sessions'].setdefault(key, {})
+        state['later'].pop(key, None)
         cursor['stamp'] = version
         if events:
             cursor['pos'] = events[-1][0]['pos']
@@ -334,7 +424,7 @@ def run(now, live=None, model=infer):
     local = now.astimezone()
     report = dict(date=local.date().isoformat(), started_at=local.isoformat(), exit_code=1,
                   sessions=dict(processed=0, deferred=0, failed=0, missing=0),
-                  memory=dict(candidates=0, merged=0, covered=0, skipped=0, draft=0, conflict=0),
+                  memory=dict(candidates=0, filtered=0, merged=0, covered=0, skipped=0, draft=0, conflict=0),
                   changed_files=[], errors=[])
     state = None
     try:

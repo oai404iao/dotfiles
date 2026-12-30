@@ -274,13 +274,13 @@ def resolve_session(query: str, source: str, tz: dt.tzinfo, include_subagents: b
         ids = ", ".join(f"{src}:{sid[:16]}" for src, sid, _ in candidates[:5])
         raise ValueError(f"前缀 '{query}' 匹配到多个会话（{len(candidates)} 个）：{ids}")
 
-    src, _, path = candidates[0]
+    src, sid, path = candidates[0]
     session = (
         pi_history.parse_pi_file(path, tz, collect_events=True, window=window)
         if src == "pi"
         else agy_history.parse_agy_db(path, tz, collect_events=True, window=window)
     )
-    if session is None:
+    if session is None or (src == 'pi' and session['id'] != sid):
         raise ValueError(f"会话 '{query}' 读取失败")
     session.pop("_first_dt", None)
     session.pop("_last_dt", None)

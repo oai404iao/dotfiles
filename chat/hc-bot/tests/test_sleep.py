@@ -1,5 +1,7 @@
 import json
 import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -117,12 +119,27 @@ def test_reuse_only_this_machines_sleep_tab():
         sleep_herdr.target([local, local])
 
 
-def test_agy_session_detects_uncheckpointed_changes(tmp_path):
-    db = tmp_path / 'session.db'
-    db.touch()
-    before = stamp(db)
-    (tmp_path / 'session.db-wal').touch()
-    assert stamp(db) != before
+def test_agy_ignores_read_only_empty_wal_but_reads_uncheckpointed_steps():
+    path = retro.agy_history.AGY_CONV_DIR / 'session.db'
+    path.parent.mkdir()
+    wal = path.with_suffix('.db-wal')
+    insert = "INSERT INTO steps VALUES (?,14,3,X'0a060880f2d6ca06',?,NULL)"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript('''PRAGMA journal_mode=WAL;
+            CREATE TABLE trajectory_meta (cascade_id TEXT);
+            CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB);
+            CREATE TABLE steps (idx, step_type, status, metadata, step_payload, error_details);''')
+        db.execute(insert, (0, b'\x9a\x01\x05\x12\x03old'))
+        db.commit()
+    assert not wal.exists()
+    before = stamp(path)
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'old']}}])
+    assert wal.stat().st_size == 0 and stamp(path) == before
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(insert, (1, b'\x9a\x01\x05\x12\x03new'))
+        db.commit()
+        assert wal.stat().st_size > 0 and path.stat().st_mtime_ns == before[0]
+        assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'new']}}])
 
 
 def test_new_session_and_parallel_router_do_not_share_progress():
@@ -210,7 +227,8 @@ def test_report_counts_accepted_results_and_only_changed_memory(tmp_path):
     path, = reports()
     report = json.loads(path.read_text())
     assert report['sessions'] == dict(processed=1, deferred=1, failed=0, missing=0)
-    assert report['memory'] == dict(candidates=2, merged=1, covered=1, skipped=0, draft=0, conflict=0, pending=0)
+    assert report['memory'] == dict(candidates=2, filtered=0, merged=1, covered=1, skipped=0, draft=0, conflict=0,
+                                    pending=0, held=0)
     assert report['changed_files'] == ['memory/knowledge/field.md']
     assert 'private' not in path.read_text()
 
@@ -329,6 +347,212 @@ def test_unreadable_session_does_not_advance_or_replay_others():
     assert report['errors'][0]['session'] == 'pi:broken'
     path.write_text(path.read_text()[:-1])
     assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'unread']}}])
+
+
+def test_pi_header_drives_sources_progress_and_merge_without_bypassing_exclusions():
+    path = session('actual', 't1', message('excluded by name'), message('excluded by header'), message('ok'))
+    path = path.rename(path.with_name('date_stale.jsonl'))
+    resolved = sleep_issues.AREA / 'resolved'
+    resolved.mkdir(parents=True)
+    (resolved / 'hold.json').write_text(json.dumps({'sources': [dict(session='pi:stale', pos=2),
+                                                               dict(session='actual', pos=3)]}))
+    item = dict(claim='ok', scope='example', refs=['E1'])
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [item]}, {})
+    key, = state()['pending']
+    source, = state()['pending'][key]['sources']
+    assert (source['session'], source['pos']) == ('pi:actual', 4)
+    assert list(state()['sessions']) == ['pi:actual']
+    assert execute({key: 'covered'})[0] == 0
+    assert execute() == (0, [])
+    with path.open('a') as f:
+        print(json.dumps(message('next')), file=f)
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'next']}}])
+
+
+def test_duplicate_header_never_overwrites_another_session():
+    path = session('same', 't1', message('A'))
+    duplicate = path.with_name('date_other.jsonl')
+    duplicate.write_text(path.read_text().replace('A', 'B'))
+    assert execute() == (1, [])
+    assert not state()['sessions']
+    duplicate.unlink()
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'A']}}])
+
+
+def test_conflicting_registration_does_not_transfer_to_a_different_header():
+    path = session('wrong', 't1', message('first'))
+    original = path.read_text()
+    path.write_text(original.replace('wrong', 'different'))
+    assert execute() == (1, [])
+    session('other', 't2', message('ok'))
+    assert execute({'S1': []}) == (1, [{'S1': {'E1': ['input', 'ok']}}])
+    assert list(state()['sessions']) == ['pi:other']
+    report = json.loads(reports()[-1].read_text())
+    assert report['errors'] == [dict(stage='collect', session='pi:different', error='identity_conflict')]
+    assert report['sessions']['failed'] == 1
+    path.write_text(original)
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'first']}}])
+
+
+def test_long_event_gets_its_own_batch_and_only_advances_after_reader_success():
+    long_text = 'begin' + 'B' * sleep.BUDGET + 'end'
+    session('multiple', 't1', message('A'), message(long_text), message('C'))
+    item = dict(claim='only A', scope='field', refs=['E1'])
+    code, prompts = execute({'S1': [item]}, {'S1': None})
+    assert code == 1 and len(prompts) == 2
+    assert prompts[1] == {'S1': {'E1': ['input', long_text]}}
+    key, = state()['pending']
+    assert state()['sessions']['pi:multiple'] == {'pos': 2}
+    error, = json.loads(reports()[-1].read_text())['errors']
+    assert error['error'] == 'invalid_session' and error['pos'] == 3
+    code, (retry, last, merger) = execute({'S1': []}, {'S1': []}, {key: 'skip'})
+    assert code == 0 and list(merger) == [key]
+    assert retry == prompts[1] and last == {'S1': {'E1': ['input', 'C']}}
+    assert state()['sessions']['pi:multiple']['pos'] == 4
+
+
+def test_sensitive_proposals_are_filtered_without_losing_valid_siblings():
+    session('a', 't1', message('A'))
+    session('b', 't2', message('B'))
+    blocked = dict(claim='统计 token 数量', scope='示例', refs=['E1'])
+    good = dict(claim='统计字符数', scope='示例', refs=['E1'])
+
+    def merger(prompt):
+        assert blocked['claim'] not in prompt
+        proposals = json.loads(prompt.splitlines()[-1])
+        key, = proposals
+        assert proposals[key]['claim'] == good['claim']
+        return {key: 'covered'}
+
+    answers = iter([lambda prompt: {'S1': [blocked, good], 'S2': [blocked]}, merger])
+    assert sleep.run(datetime.now(timezone.utc), set(), lambda text, **kw: next(answers)(text)) == 0
+    report = json.loads(reports()[0].read_text())
+    assert report['memory']['filtered'] == 2 and report['memory']['covered'] == 1
+    assert report['sessions']['processed'] == 2 and not report['errors']
+    assert blocked['claim'] not in sleep.STATE.read_text() + reports()[0].read_text()
+    assert execute() == (0, [])
+
+
+def test_sensitive_proposal_cannot_hide_invalid_refs():
+    session('a', 't1', message('A'))
+    item = dict(claim='统计 token 数量', scope='示例', refs=['missing'])
+    assert execute({'S1': [item]})[0] == 1
+    assert not state()['sessions'] and not state()['pending']
+    report = json.loads(reports()[0].read_text())
+    assert report['errors'][0]['error'] == 'unknown_ref' and report['memory']['filtered'] == 0
+
+
+def test_filename_exclusion_covers_paired_answer_and_its_pending_suggestion():
+    path = session('actual', 't1', *questionnaire('first', 'UTC'))
+    path = path.rename(path.with_name('date_stale.jsonl'))
+    item = dict(claim='selected', scope='example', refs=['E1'])
+    with pytest.raises(RuntimeError, match='unfinished merge'):
+        execute({'S1': [item]}, {})
+    resolved = sleep_issues.AREA / 'resolved'
+    resolved.mkdir(parents=True)
+    (resolved / 'hold.json').write_text(json.dumps({'sources': [dict(session='pi:stale', pos=2),
+                                                               dict(session='pi:stale', pos=4)]}))
+    with path.open('a') as f:
+        for event in (*questionnaire('second', 'UTC'), message('other')):
+            print(json.dumps(event), file=f)
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'other']}}])
+    assert not state()['pending']
+
+
+def reader_error(error):
+    def model(prompt):
+        users = dict(role='user', content=prompt)
+        result = dict(role='assistant', stopReason='error', content=[], errorMessage=error)
+        events = [json.dumps(dict(type='message_end', message=m)) for m in (users, result)]
+        return sleep.parse_reply('\n'.join(events), prompt, False)
+    return model
+
+
+def test_policy_refusal_holds_original_inputs_as_one_batch_and_reports_append():
+    a = session('a', 't1', message('synthetic first'))
+    session('b', 't2', message('synthetic second'))
+    refusal = 'Synthetic cybersecurity flagGED organization account'
+    assert sleep.run(datetime.now(timezone.utc), set(), reader_error(refusal)) == 1
+    report = json.loads(reports()[-1].read_text())
+    error, = report['errors']
+    assert error['scope'] == 'batch' and error['batch'] == 1 and error['error'] == 'policy_refusal'
+    assert report['sessions']['failed'] == 2 and not state()['sessions']
+    with a.open('a') as f:
+        print(json.dumps(message('additional')), file=f)
+    session('other', 't3', message('synthetic first'))
+    item = dict(claim='new fact', scope='field', refs=['E1'])
+    assert execute({'S1': [item], 'S2': []}) == (1, [{'S1': {'E1': ['input', 'additional']},
+                                                       'S2': {'E1': ['input', 'synthetic first']}}])
+    report = json.loads(reports()[-1].read_text())
+    held, = report['errors']
+    assert held['held'] and held['sessions'] == {'pi:a': [2], 'pi:b': [2]}
+    assert report['memory']['pending'] == report['memory']['held'] == 1
+    key, = state()['pending']
+    assert list(state()['sessions']) == ['pi:other']
+    assert execute() == (1, [])
+    saved = sleep.STATE.read_text() + ''.join(p.read_text() for p in reports())
+    assert 'synthetic first' not in saved and refusal not in saved
+    a.write_text(a.read_text().replace('synthetic first', 'replacement'))
+    code, (reader, merger) = execute({'S1': []}, {key: 'skip'})
+    assert code == 1 and reader == {'S1': {'E1': ['input', 'replacement']}}
+    assert merger[key]['sources'][0]['pos'] == 3 and not state()['pending']
+    assert state()['sessions']['pi:a']['pos'] == 3 and 'pi:b' not in state()['sessions']
+
+
+def test_unknown_reader_error_retries_normally_without_saving_raw_error():
+    session('a', 't1', message('A'))
+    model = reader_error('synthetic cybersecurity account error')
+    assert sleep.run(datetime.now(timezone.utc), set(), model) == 1
+    assert sleep.run(datetime.now(timezone.utc), set(), model) == 1
+    error, = json.loads(reports()[-1].read_text())['errors']
+    assert error['error'] == 'incomplete_turn' and 'synthetic' not in reports()[-1].read_text()
+    assert execute({'S1': []}) == (0, [{'S1': {'E1': ['input', 'A']}}])
+
+
+def test_refused_question_does_not_reenter_through_an_updated_answer():
+    request, answer = questionnaire('original', 'UTC')
+    path = session('a', 't1', request, answer)
+    refusal = reader_error('synthetic cybersecurity flagged organization account')
+    assert sleep.run(datetime.now(timezone.utc), set(), refusal) == 1
+    _, updated = questionnaire('original', 'UTC', 'additional note')
+    rows = path.read_text().splitlines()[:2]
+    path.write_text('\n'.join([*rows, json.dumps(message('independent')), json.dumps(updated)]) + '\n')
+    assert execute({'S1': []}) == (1, [{'S1': {'E1': ['input', 'independent']}}])
+    assert execute() == (1, [])
+
+
+def test_refusal_is_position_specific_and_exclusion_does_not_allow_full_history_merge():
+    path = session('a', 't1', dict(message('repeat'), id='old'))
+    refusal = reader_error('synthetic cybersecurity flagged organization account')
+    assert sleep.run(datetime.now(timezone.utc), set(), refusal) == 1
+    with path.open('a') as f:
+        print(json.dumps(dict(message('repeat'), id='new')), file=f)
+    item = dict(claim='new', scope='example', refs=['E1'])
+    assert execute({'S1': [item]}) == (1, [{'S1': {'E1': ['input', 'repeat']}}])
+    resolved = sleep_issues.AREA / 'resolved'
+    resolved.mkdir(parents=True)
+    (resolved / 'hold.json').write_text(json.dumps({'sources': [dict(session='pi:a', pos=2)]}))
+    assert execute() == (1, [])
+    report = json.loads(reports()[-1].read_text())
+    assert report['memory']['held'] == 1 and report['errors'][0]['sessions'] == {'pi:a': [2]}
+    assert not state()['sessions']
+
+
+def test_pre_registered_refusal_does_not_submit_or_advance_the_batch():
+    session('a', 't1', message('A'))
+    session('b', 't2', message('B'))
+    now = datetime.now(timezone.utc)
+    current = sleep.load(now)
+    changed, _, _ = sleep.collect(current, memory_markdown.Memory(), now, set(), set(), {'sessions': {}})
+    batch, = sleep.batches(changed)
+    sleep.record_refusal(current, batch)
+    sleep.record_refusal(current, batch)
+    sleep.save(current)
+    assert execute() == (1, [])
+    assert not state()['sessions']
+    error, = json.loads(reports()[-1].read_text())['errors']
+    assert error['held'] and error['sessions'] == {'pi:a': [2], 'pi:b': [2]}
 
 
 def test_business_examples_reach_reader_and_advance_cursor():

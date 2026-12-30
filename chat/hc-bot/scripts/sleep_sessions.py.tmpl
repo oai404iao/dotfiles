@@ -3,6 +3,7 @@
 from collections import defaultdict
 from contextlib import redirect_stderr
 from datetime import datetime, timedelta
+from hashlib import sha256
 import io
 import json
 import re
@@ -37,20 +38,26 @@ def registry():
     return sessions
 
 
-def locations():
-    files = {}
-    for path in pi_history.iter_pi_files(False):
-        files['pi:' + path.stem.split('_', 1)[-1]] = path
+def locations(*, headers=False):
+    if headers:
+        files = {'pi:' + sid: path for sid, path in pi_history.pi_file_index(False).items()}
+    else:
+        files = {'pi:' + pi_history.filename_id(path): path for path in pi_history.iter_pi_files(False)}
     for path in agy_history.AGY_CONV_DIR.glob('*.db'):
         files['agy:' + path.stem] = path
     return files
 
 
 def stamp(path):
-    paths = [path]
-    if path.suffix == '.db' and (wal := path.with_suffix('.db-wal')).exists():
-        paths.append(wal)
-    return [p.stat().st_mtime_ns for p in paths]
+    version = [path.stat().st_mtime_ns]
+    if path.suffix == '.db':
+        try:
+            wal = path.with_suffix('.db-wal').stat()
+        except FileNotFoundError:
+            return version
+        if wal.st_size:
+            version.append(wal.st_mtime_ns)
+    return version
 
 
 class Tasks:
@@ -122,11 +129,30 @@ def inputs(row):
             yield n, kind, text, ev['ts'], None, None
 
 
-def collect(state, memory, now, live, excluded, report):
+def is_excluded(excluded, key, pos, question):
+    sid = key.split(':', 1)[1]
+    return any((key, n) in excluded or (sid, n) in excluded for n in (pos, question) if n is not None)
+
+
+def fingerprint(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def event_marker(pos, text, question):
+    marker = dict(pos=pos, digest=fingerprint(text))
+    if question is not None:
+        marker.update(question=question, prompts=[fingerprint(a['question']) for a in json.loads(text)])
+    return marker
+
+
+def collect(state, memory, now, live, excluded, report, *, observed=None):
     start = datetime.fromisoformat(state['since'])
-    sessions, files = registry(), locations()
+    sessions, files = registry(), locations(headers=True)
     report['sessions']['missing'] = len(sessions.keys() - files.keys())
     tasks = Tasks(memory, sessions, now)
+    known = sessions.keys() | state['sessions'].keys() | state.get('later', {}).keys()
+    known.update(key for group in state.get('refused', []) for key in group)
+    known.update(s['session'] for item in state['pending'].values() for s in item['sources'])
     latest = {r['terminal']: key for key, r in sorted(sessions.items(), key=lambda x: str(x[1].get('ts', '')))
               if key in files}
     changed, waiting, failed = {}, set(), set()
@@ -135,6 +161,17 @@ def collect(state, memory, now, live, excluded, report):
         old = state['sessions'].get(key, {})
         terminal = meta.get('terminal')
         if meta.get('name') in ('cron-sleep', 'cron-deep-sleep', 'sleep'):
+            continue
+        if path is not None and key.startswith('pi:'):
+            name = pi_history.filename_id(path)
+            alias = 'pi:' + name
+            if alias != key:
+                excluded.update({(key, pos) for sid, pos in excluded if sid in (name, alias)})
+                if alias in known:
+                    path = None
+        if path is None:
+            report['errors'].append(dict(stage='collect', session=key, error='identity_conflict'))
+            failed.add(key)
             continue
         try:
             version = stamp(path)
@@ -150,7 +187,9 @@ def collect(state, memory, now, live, excluded, report):
             end = row['_last_dt']
             events = []
             for n, kind, text, ts, sender, question in inputs(row):
-                if n <= old.get('pos', -1) or (key, n) in excluded or (row['id'], n) in excluded:
+                if observed is not None and key in observed and kind != 'report':
+                    observed[key].append(event_marker(n, text, question))
+                if n <= old.get('pos', -1) or is_excluded(excluded, key, n, question):
                     continue
                 source = dict(session=key, pos=n, time=ts, kind=kind, terminal=terminal,
                               parent=meta.get('parent'), role=meta.get('role'), sender=sender,

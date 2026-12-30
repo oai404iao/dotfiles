@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import datetime as dt
 import json
 import re
@@ -148,8 +149,9 @@ def parse_pi_file(path: Path, tz: dt.tzinfo, collect_events: bool = False,
                 ev_ts = common.parse_iso_ts(obj.get("timestamp"), tz)
                 ev_type = obj.get("type")
                 if ev_type == "session":
-                    requests.clear()
-                    session_id = obj.get("id") or session_id
+                    if line != 1 or not nonempty(obj.get('id')):
+                        return None
+                    session_id = obj['id']
                     cwd = obj.get("cwd") or cwd
                 elif ev_type == "thinking_level_change" and not window:
                     thinking = obj.get("thinkingLevel") or thinking
@@ -337,22 +339,42 @@ def collect_pi_sessions(
     return results
 
 
-def match_pi_file(path: Path, query: str) -> bool:
-    stem = path.stem
-    if stem == query or stem.startswith(query):
-        return True
-    if "_" in stem:
-        suffix_id = stem.split("_", 1)[1]
-        if suffix_id == query or suffix_id.startswith(query):
-            return True
-    return False
+def filename_id(path: Path) -> str:
+    return path.stem.split('_', 1)[-1]
+
+
+def pi_file_index(include_subagents: bool, *, legacy_messages=False) -> dict[str, Path | None]:
+    claims = Counter()
+    entries = []
+    for path in iter_pi_files(include_subagents):
+        name = filename_id(path)
+        try:
+            with path.open('rb') as stream:
+                header = json.loads(stream.readline())
+        except (OSError, ValueError):
+            header = None
+        sid = None
+        if isinstance(header, dict):
+            if header.get('type') == 'session':
+                sid = header.get('id')
+            elif legacy_messages and header.get('type') == 'message' and name == path.stem:
+                sid = name
+        valid = isinstance(sid, str) and re.fullmatch(r'[\w.-]+', sid)
+        if not valid:
+            sid = name
+        claims.update({name, sid})
+        entries.append((name, sid, path if valid else None))
+    return {sid: path if claims[name] == claims[sid] == 1 else None for name, sid, path in entries}
 
 
 def find_pi_candidates(query: str, include_subagents: bool) -> list[tuple[str, Path]]:
     candidates: list[tuple[str, Path]] = []
-    for path in iter_pi_files(include_subagents):
-        if match_pi_file(path, query):
-            sid = path.stem.split("_", 1)[1] if "_" in path.stem else path.stem
+    for sid, path in pi_file_index(include_subagents, legacy_messages=True).items():
+        if path is None:
+            if sid.startswith(query):
+                raise ValueError('Pi 会话身份冲突或文件头不可读')
+            continue
+        if sid.startswith(query) or (sid == filename_id(path) and path.stem.startswith(query)):
             candidates.append((sid, path))
     return candidates
 
@@ -368,7 +390,7 @@ def resolve_and_load_pi_session(query: str, tz: dt.tzinfo, include_subagents: bo
         preview = ", ".join(sid[:16] for sid, _ in candidates[:8])
         raise ValueError(f"ID 前缀 '{query}' 匹配到 {len(candidates)} 个 Pi 会话，请提供更长前缀：{preview}")
     session = parse_pi_file(candidates[0][1], tz, collect_events=True, window=window)
-    if session is None:
+    if session is None or session['id'] != candidates[0][0]:
         raise ValueError(f"无法读取 Pi 会话文件：{candidates[0][1]}")
     session.pop("_first_dt", None)
     session.pop("_last_dt", None)

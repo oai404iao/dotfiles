@@ -39,6 +39,25 @@ def test_show_pi_reads_events_by_id_prefix(tmp_path: Path) -> None:
     assert payload["events"][0]["content"] == "Fixture message"
 
 
+def test_show_pi_uses_unique_header_not_stale_filename(tmp_path):
+    folder = tmp_path / '.local/state/pi/agent/sessions'
+    folder.mkdir(parents=True)
+    path = folder / 'date_old.jsonl'
+    header = json.dumps(dict(type='session', id='actual'))
+    record = json.dumps(dict(type='message', message=dict(role='user', content='sample')))
+    path.write_text(header + '\n' + record + '\n')
+    result = _show(tmp_path, 'actual', 'pi')
+    assert result.returncode == 0
+    assert json.loads(result.stdout)['events'][0]['line'] == 2
+    assert _show(tmp_path, 'old', 'pi').returncode == 1
+    duplicate = folder / 'date_actual.jsonl'
+    duplicate.write_text(path.read_text())
+    assert _show(tmp_path, 'actual', 'pi').returncode == 1
+    duplicate.unlink()
+    path.write_text(path.read_text() + header + '\n')
+    assert _show(tmp_path, 'actual', 'pi').returncode == 1
+
+
 def test_show_agy_reads_exact_id_and_rejects_ambiguous_prefix(tmp_path: Path) -> None:
     conversations = tmp_path / ".gemini/antigravity-cli/conversations"
     conversations.mkdir(parents=True)
