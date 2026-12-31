@@ -8,10 +8,13 @@ python3 - "$source_dir" <<'PY'
 import json
 import os
 import pathlib
+import pty
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 
 source_dir = pathlib.Path(sys.argv[1])
 repo_dir = source_dir.parents[2]
@@ -62,6 +65,7 @@ expected_ignored = {
     ".config/pi/agent/pi-rsi/",
     ".config/pi/agent/sessions/",
     ".local/state/pi/agent/sessions/",
+    ".local/state/pi/machine-keys/",
     ".local/state/agents/tmp/",
     ".config/pi/agent/recovery-fragments/",
     ".config/pi/agent/extensions/pi-permission-system/",
@@ -111,6 +115,13 @@ for path, name in (
         raise SystemExit(f"Pi {name} must reference the official schema")
 
 auth_modifier = source_dir / "modify_private_auth.json"
+scratch_root = pathlib.Path.home() / ".local/state/agents/tmp"
+scratch_root.mkdir(parents=True, exist_ok=True)
+scratch = pathlib.Path(tempfile.mkdtemp(prefix="check-pi.", dir=scratch_root))
+home = scratch / 'home with "quotes"'
+home.mkdir()
+helper = home / ".local/bin/pi-machine-key"
+keys = home / ".local/state/pi/machine-keys"
 auth_commands = {
     "deepseek": "!rbw unlocked && rbw get 'pi spiredive api key'",
     "openai": "!rbw unlocked && rbw get 'pi spiredive api key'",
@@ -135,9 +146,10 @@ existing_auth = {
 }
 
 
-def modify_auth(old, env=None):
+def modify_auth(old):
     return subprocess.run(
-        [str(auth_modifier)], input=old, text=True, capture_output=True, env=env
+        [str(auth_modifier)], input=old, text=True, capture_output=True,
+        env={**os.environ, "HOME": str(home)},
     )
 
 
@@ -428,16 +440,11 @@ strictDepBuilds: true
         if rejected.returncode == 0 or rejected.stdout.strip():
             raise SystemExit("Pi pnpm policy modifier accepted invalid or ambiguous YAML")
 
-    scratch_root = pathlib.Path.home() / ".local/state/agents/tmp"
-    scratch_root.mkdir(parents=True, exist_ok=True)
-    scratch = pathlib.Path(tempfile.mkdtemp(prefix="check-pi.", dir=scratch_root))
     fixture_source = scratch / "source"
     shutil.copytree(
         repo_dir, fixture_source,
         ignore=shutil.ignore_patterns(".git", ".worktrees", ".chezmoiexternal.toml"),
     )
-    home = scratch / 'home with "quotes"'
-    home.mkdir()
     fake_bin = scratch / "bin"
     fake_bin.mkdir()
     rbw_log = scratch / "rbw-calls"
@@ -457,23 +464,7 @@ strictDepBuilds: true
         "PI_TEST_RBW_LOG": str(rbw_log),
         "PI_TEST_RBW_FIXTURE": str(repo_dir / "tests/fixtures/pi/bin/rbw"),
     }
-    for command in set(auth_commands.values()):
-        for unlocked in (False, True):
-            rbw_log.write_text("")
-            result = subprocess.run(
-                ["sh", "-c", command[1:]], text=True, capture_output=True,
-                env={**fixture_env, "PI_TEST_RBW_UNLOCKED": str(int(unlocked))},
-            )
-            calls = rbw_log.read_text().splitlines()
-            if not unlocked:
-                if result.returncode == 0 or result.stdout or calls != ["unlocked"]:
-                    raise SystemExit("Locked Pi credential lookup must fail without fetching a key")
-            elif result.returncode or result.stdout != "synthetic-api-key\n" or calls != [
-                "unlocked", command.split(" && rbw ", 1)[1].replace("'", ""),
-            ]:
-                raise SystemExit("Unlocked Pi credential lookup must fetch the original entry")
-    rbw_log.unlink()
-    print("Pi credential unlock gate checks passed (mocked locked/unlocked vault)")
+
     # Fake curl copies a local payload so the sync script runs offline.
     sync_bin = scratch / "sync-bin"
     sync_bin.mkdir()
@@ -597,6 +588,7 @@ strictDepBuilds: true
                 raise SystemExit("Pi auth apply is not idempotent")
         if rbw_log.read_text():
             raise SystemExit("Pi auth apply unexpectedly accessed rbw")
+    legacy_auth = auth_target.read_bytes()
     for invalid in invalid_auth:
         auth_target.write_text(invalid)
         rejected = subprocess.run(
@@ -606,10 +598,100 @@ strictDepBuilds: true
             raise SystemExit("Pi auth apply overwrote invalid or conflicting credentials")
         if "synthetic-secret" in rejected.stdout + rejected.stderr:
             raise SystemExit("Pi auth apply exposed rejected credentials")
-    auth_target.write_text(json.dumps(existing_auth))
+    auth_target.write_bytes(legacy_auth)
     if rbw_log.read_text():
         raise SystemExit("Pi auth rejection unexpectedly accessed rbw")
     print("Pi auth isolated apply, private permissions, and conflict preservation checks passed")
+
+    def check_vault(command, slot):
+        def lookup(unlocked):
+            result = subprocess.run(
+                ["/bin/sh", "-c", command[1:]], capture_output=True,
+                env={**fixture_env, "PI_TEST_RBW_UNLOCKED": unlocked},
+            )
+            calls = rbw_log.read_text().splitlines()
+            rbw_log.write_text("")
+            return result, calls
+
+        locked, calls = lookup("0")
+        assert locked.returncode and not locked.stdout and calls == ["unlocked"]
+        unlocked, calls = lookup("1")
+        assert not unlocked.returncode and unlocked.stdout == b"synthetic-api-key\n"
+        assert calls == ["unlocked", f"get pi {slot} api key"]
+
+    expected_auth = load_json(legacy_auth)
+    check_vault(expected_auth["openai"]["key"], "spiredive")
+    check_vault(expected_auth["typesafe"]["key"], "commandcode")
+    print("Pi credential unlock gate checks passed (mocked locked/unlocked vault)")
+
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [*command, "apply", "--exclude=scripts,encrypted,externals", str(helper)],
+        check=True, env=fixture_env,
+    )
+    assert auth_target.read_bytes() == legacy_auth
+    subprocess.run(apply_auth, check=True, env=fixture_env)
+    managed = load_json(auth_target.read_text())
+    spiredive = '!"$HOME/.local/bin/pi-machine-key" get spiredive'
+    commandcode = '!"$HOME/.local/bin/pi-machine-key" get commandcode'
+    for provider in ("deepseek", "openai", "xai"):
+        expected_auth[provider]["key"] = spiredive
+    expected_auth["typesafe"]["key"] = commandcode
+    assert managed == expected_auth and not keys.exists() and not rbw_log.read_text()
+    check_vault(managed["openai"]["key"], "spiredive")
+
+    def enroll(slot, value, success=True):
+        master, slave = pty.openpty()
+        with os.fdopen(master, "wb", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
+            with subprocess.Popen(
+                [helper, "enroll", slot], env=fixture_env, start_new_session=True,
+                stdin=tty, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as process:
+                try:
+                    ready, _, _ = select.select([process.stderr], [], [], 5)
+                    assert ready and not termios.tcgetattr(tty)[3] & termios.ECHO
+                    terminal.write(value + b"\n")
+                    output, errors = process.communicate(timeout=5)
+                finally:
+                    process.kill()
+                assert (process.returncode == 0) == success and not output
+                assert not value or value not in errors
+
+    def resolve(provider, env, check=True):
+        return subprocess.run(
+            ["/bin/sh", "-c", managed[provider]["key"][1:]],
+            capture_output=True, env=env, timeout=5, check=check,
+        )
+
+    no_vault = {"HOME": str(home), "PATH": str(scratch / "empty-path")}
+    initial = subprocess.run([helper, "status"], capture_output=True, check=True, env=no_vault)
+    assert initial.stdout == b"spiredive: rbw\ncommandcode: rbw\n" and not keys.exists()
+    enroll("spiredive", b"synthetic-first")
+    assert resolve("openai", no_vault).stdout == b"synthetic-first"
+    check_vault(managed["typesafe"]["key"], "commandcode")
+    enroll("commandcode", b"synthetic-second")
+    enroll("spiredive", b"synthetic-rotated")
+    enroll("spiredive", b"", success=False)
+    assert resolve("xai", no_vault).stdout == b"synthetic-rotated"
+    assert resolve("typesafe", no_vault).stdout == b"synthetic-second"
+    status = subprocess.run([helper, "status"], capture_output=True, check=True, env=no_vault)
+    assert status.stdout == b"spiredive: local\ncommandcode: local\n" and not status.stderr
+    for directory in (keys, keys / "spiredive", keys / "commandcode"):
+        assert directory.stat().st_mode & 0o777 == 0o700
+    for file in (keys / "identity.txt", keys / "spiredive/token.age", keys / "commandcode/token.age"):
+        assert file.stat().st_mode & 0o777 == 0o600 and b"synthetic-" not in file.read_bytes()
+    helper.rename(helper.with_suffix(".missing"))
+    rejected = subprocess.run(apply_auth, capture_output=True, env=fixture_env)
+    assert rejected.returncode and load_json(auth_target.read_text()) == managed
+    helper.with_suffix(".missing").rename(helper)
+    damaged = keys / "spiredive/token.age"
+    damaged.write_bytes(damaged.read_bytes()[:-1])
+    broken = resolve("deepseek", {**fixture_env, "PI_TEST_RBW_UNLOCKED": "1"}, check=False)
+    assert broken.returncode and not broken.stdout and not rbw_log.read_text()
+    status = subprocess.run([helper, "status"], capture_output=True, env=no_vault)
+    assert status.returncode and status.stdout == b"spiredive: error\ncommandcode: local\n"
+    assert resolve("typesafe", no_vault).stdout == b"synthetic-second"
+    print("Pi machine key checks passed (hidden TTY, age, rotation, no rbw, damaged slot)")
 
     # Apply only isolated fixtures; desktop rendering must not ask even the fake vault.
     settings_target.write_text(json.dumps(profile_settings[(False, False)]))

@@ -228,6 +228,7 @@ chat/hc-bot/
 .config/pi/agent/pi-rsi/
 .config/pi/agent/sessions/
 .local/state/pi/agent/sessions/
+.local/state/pi/machine-keys/
 .config/pi/agent/recovery-fragments/
 .config/pi/agent/extensions/pi-permission-system/
 .config/pi/agent/workflows/model-tiers.json

@@ -11,36 +11,30 @@ see [Pi configuration](pi.md#defaults-and-model-reference).
 | --- | --- |
 | `models.json` | Declarative metadata; deliberately omits `apiKey`. |
 | `auth.json` | Private machine-local credentials, with managed command references merged in. |
-| Provider keys | Bitwarden entries accessed by `rbw` on first use. |
+| Managed provider keys | A dedicated token on this machine, or a Bitwarden entry for an unenrolled slot. |
 | Pi Notify `config.json` | Channel template; headless mode resolves Telegram credentials into a private file. |
 | Shell startup | Exports paths, never provider credentials. |
 
 The executable [`modify_private_auth.json`](../dot_config/private_pi/agent/modify_private_auth.json)
-merges entries with `"type": "api_key"` and these exact `key` references:
+merges entries with `"type": "api_key"`. With the helper installed, it writes
+these `key` references:
 
 | Provider | Command reference |
 | --- | --- |
-| `deepseek` | `!rbw unlocked && rbw get 'pi spiredive api key'` |
-| `openai` | `!rbw unlocked && rbw get 'pi spiredive api key'` |
-| `xai` | `!rbw unlocked && rbw get 'pi spiredive api key'` |
-| `typesafe` | `!rbw unlocked && rbw get 'pi commandcode api key'` |
+| `deepseek`, `openai`, `xai` | `!"$HOME/.local/bin/pi-machine-key" get spiredive` |
+| `typesafe` | `!"$HOME/.local/bin/pi-machine-key" get commandcode` |
 
-For example, the managed part of one entry is:
-
-```json
-{
-  "deepseek": {
-    "type": "api_key",
-    "key": "!rbw unlocked && rbw get 'pi spiredive api key'"
-  }
-}
-```
+For an unenrolled slot, the helper runs `rbw unlocked && rbw get 'pi spiredive api key'`
+or `rbw unlocked && rbw get 'pi commandcode api key'`. If neither the helper nor
+its state directory exists, an auth-only apply writes these `rbw` commands
+directly. Install the helper first and reapply auth to switch. If local state
+exists but the helper is unavailable, the modifier refuses to switch to `rbw`.
 
 Apply installs references without contacting `rbw`. It replaces only `type`
 and `key` for these providers, preserving extra API-key fields such as `env`
-and every unrelated provider/value, including OAuth credentials. The target
-is mode `0600`. Only the modifier belongs in Git: never `chezmoi add auth.json`,
-commit rendered authentication data, or substitute retrieved key values.
+and every unrelated provider, including OAuth credentials. The target is mode
+`0600`. Never `chezmoi add auth.json`, commit rendered authentication data,
+or substitute retrieved key values.
 
 Anthropic and Google credentials are unmanaged. Existing entries, including
 older Zerocat command references, are preserved on apply. Before explicitly
@@ -48,10 +42,68 @@ using either provider on the new route, remove or replace any old credential
 via Pi so it is not sent to the new endpoint. Command Code's Jev classifier
 needs a Command Code key, not a direct TypeSafe or Spiredive key.
 
-The `rbw unlocked` gate fails without requesting a password when the vault is
-locked, avoiding unattended prompts during Pi key resolution. Unlock
-explicitly in an interactive terminal before starting Pi. The check and fetch
-are separate operations: a lock between them can still make `rbw get` prompt.
+## Restore Pi without unlocking the vault
+
+Sync the [helper](../dot_local/bin/executable_pi-machine-key) and the modifier
+through Git. Never sync the tokens, ciphertexts, or local identity. The helper
+uses Arch's `/usr/bin/python3`, `/usr/bin/age`, and `/usr/bin/age-keygen`.
+It needs no desktop session, TPM, boot hook, or unlocked keyring.
+
+1. On each of the three online machines, install **only the helper** from the
+   reviewed source. Back up an existing helper first. These commands leave
+   Pi's current auth references in place.
+
+   ```sh
+   mkdir -p -- "$HOME/.local/bin"
+   chezmoi apply --exclude=scripts,encrypted,externals "$HOME/.local/bin/pi-machine-key"
+   ```
+
+2. At each provider, issue a separate token named for this machine. In a
+   private terminal on that machine, enter each token at the hidden prompt.
+   Never put it in a command, environment variable, file, or chat. Enroll
+   `spiredive` for the default model and `commandcode` for unattended Jev.
+
+   ```sh
+   ~/.local/bin/pi-machine-key enroll spiredive
+   ~/.local/bin/pi-machine-key enroll commandcode
+   ~/.local/bin/pi-machine-key status
+   ```
+
+3. Check for `local` on each required slot. This confirms decryption, not
+   which references Pi uses. `rbw` means the slot is not enrolled. `error`
+   means a local check failed and the helper will not fall back to the vault.
+   `status` prints no keys and contacts neither the provider nor `rbw`.
+   Do not use `get` for diagnostics. It writes a secret to Pi's pipe.
+4. On each enrolled machine, [exit Pi, back up auth, and apply only the auth
+   target](#apply-authentication-references-safely). Restart Pi and its children.
+5. When the laptop comes online, [pull and review the source](usage.md#update-the-source).
+   Repeat steps 1 through 4 with fresh laptop tokens. Do not copy another
+   machine's state or run a full apply.
+
+### Rotate, revoke, or recover
+
+The first enrollment creates a Pi-only age identity at
+`~/.local/state/pi/machine-keys/identity.txt`, separate from chezmoi's identity.
+Each slot has its own `<slot>/token.age` under that directory. Directories use
+mode `0700` and files use `0600`. The identity has no passphrase. A process
+running as you, or anyone with both the identity and ciphertext, can read the
+tokens. A locked vault does not protect them.
+
+- To rotate a token, issue a new one and repeat `enroll` for that slot.
+  The helper verifies decryption before replacing the ciphertext atomically.
+  Check `status`, restart Pi, and revoke the old token at the provider.
+  Local verification cannot tell whether the provider accepts a token.
+- To retire a machine or respond to loss, revoke its tokens at both providers.
+  Deleting files or logging out of Pi does not revoke tokens. Other machines
+  keep their own tokens.
+- A missing or corrupt ciphertext inside a slot directory fails closed. Fix
+  permissions or enroll a replacement for that slot. If the identity is lost,
+  revoke both tokens, move the entire `machine-keys` directory aside privately,
+  and enroll again. Do not substitute the chezmoi identity.
+- To return one slot to `rbw`, exit Pi, revoke its machine token, and move
+  that slot directory out of `machine-keys` to private storage. Confirm `rbw`
+  with `status` and unlock the vault before restarting Pi. Removing both slot
+  directories returns both to `rbw`. No auth rewrite is needed.
 
 ## Apply authentication references safely
 
@@ -74,7 +126,7 @@ apply the whole Pi directory.
    chezmoi apply --exclude=scripts,encrypted ~/.config/pi/agent/auth.json
    ```
 
-5. Restart Pi. Unlock `rbw` before its first provider-key resolution.
+5. Restart Pi. Only slots that use `rbw` need an unlocked vault at first use.
 
 Applying this target itself does **not** require an unlocked vault.
 
@@ -98,12 +150,13 @@ results for the process lifetime. The identical Spiredive command serves all
 three of its providers after one successful resolution; Command Code resolves
 independently.
 
-Keep `rbw` unlocked for that first lookup in each new Pi process, including
-independently launched subagents. Pi retains a cached key after `rbw lock` or
-an [agent timeout](ssh.md#agent-lifecycle). Exit Pi to discard the copy.
-If the first lookup fails, unlock `rbw` and restart Pi; retrying inside the same
-process will reuse the failure. Keys are not exported into the general login
-environment or automatically inherited by unrelated shell tools.
+Restart Pi and independently launched subagents after rotation or a failed
+lookup. A running process retains its cached result even after `rbw lock` or
+an [agent timeout](ssh.md#agent-lifecycle).
+
+For slots using `rbw`, the `rbw unlocked` gate fails without prompting when
+locked. A lock between that check and `rbw get` can still cause a prompt.
+Unlock interactively before the first lookup:
 
 ```sh
 rbw unlock
@@ -165,6 +218,8 @@ for the accompanying settings change and delivery limits.
 
 `tests/check-pi.sh` tests command-reference merging, private permissions, idempotence,
 invalid-input rejection, conflict preservation, and isolated apply without
-vault access. It renders Telegram with `tests/fixtures/pi/bin/rbw`, never the
-real vault. It does not verify real keys, send notifications, or make paid
-model requests. Those operations require explicit authorization.
+vault access. It enrolls synthetic tokens through a pseudo-terminal and tests
+real age encryption, rotation, and failure with an isolated home. Vault and
+Telegram checks use `tests/fixtures/pi/bin/rbw`. It does not verify real keys,
+send notifications, or make paid model requests. Those operations require
+explicit authorization.

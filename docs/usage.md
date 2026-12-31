@@ -73,8 +73,9 @@ Application behavior determines when a change takes effect:
 - Open a new interactive shell after changing shell modules.
 - Restart Pi completely after upgrading its host; `/reload` does not replace the SDK.
 - Follow the desktop/Tether guides for service changes; ignored targets do not stop services.
-- Unlock `rbw` before SSH signing or first model-key resolution in a new Pi process.
-  A running Pi process retains its resolved key in memory.
+- Unlock `rbw` before SSH signing or the first lookup of a vault-backed Pi key.
+  [Machine tokens](pi-authentication.md#restore-pi-without-unlocking-the-vault)
+  work with the vault locked. Restart Pi after rotating a key.
 
 ## Recover from an unexpected result
 

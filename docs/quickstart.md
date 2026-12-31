@@ -63,12 +63,12 @@ Registration is needed only on first use. The restore helper reads the
 `./scripts/backup-age-identity.sh` explicitly writes and verifies the vault
 backup; it is not a test.
 
-Pi needs these credential items, depending on the selected features:
+The managed Pi configuration uses these vault items. Each [machine token](pi-authentication.md#restore-pi-without-unlocking-the-vault)
+replaces the lookup for its own slot.
 
 | Feature | Bitwarden item |
 |---|---|
 | Spiredive model providers | `pi spiredive api key` |
-| Krill provider | `pi krill api key` |
 | Command Code / Jev | `pi commandcode api key` |
 | Headless notifications | `pi telegram bot token`, `pi telegram chat id` |
 

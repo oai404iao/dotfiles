@@ -54,7 +54,8 @@ Changing an attribute can change ownership or permissions, not just spelling.
 | Data | Owner |
 |---|---|
 | Reproducible settings, templates, versions, public recipients, secret references | Git |
-| Model/Telegram credentials, SSH private keys, backed-up age identity | Bitwarden through `rbw` |
+| Vault-backed model keys, Telegram credentials, SSH private keys, backed-up chezmoi age identity | Bitwarden through `rbw` |
+| [Pi machine tokens](pi-authentication.md#restore-pi-without-unlocking-the-vault) and their dedicated age identity | Local to one machine, outside Git and the vault |
 | Static SSH/Git identity metadata that needs versioning | age-encrypted source |
 | Sessions, credentials retained by modifiers, trust, histories, caches, databases | Machine/application |
 | Downloaded plugins, runtimes, skills, and package installation state | Their installer or separate source repository |

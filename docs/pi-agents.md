@@ -152,8 +152,8 @@ so this classifier needs the small provider extension, not another npm package.
 The endpoint stays in `models.json` as
 `https://api.commandcode.ai/provider/v1`; Pi appends `systemone` exactly once.
 The integration targets the [Command Code Provider API](https://commandcode.ai/docs/provider).
-Its managed auth command is `!rbw get 'pi commandcode api key'`, distinct from
-Spiredive/Krill and requiring a Command Code key rather than a direct TypeSafe key.
+The [managed `commandcode` slot](pi-authentication.md#credential-ownership)
+requires a Command Code key, not a Spiredive or direct TypeSafe key.
 The classifier retains unpriced zero-cost catalog metadata. Token usage is
 recorded, but a zero session cost does **not** imply a free service.
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import json
 import math
+import os
+from pathlib import Path
 import sys
 
 
@@ -35,13 +37,13 @@ try:
 except ValueError:
     sys.exit("Invalid auth.json: expected a JSON object without duplicate keys.")
 
-commands = {
-    "deepseek": "!rbw unlocked && rbw get 'pi spiredive api key'",
-    "openai": "!rbw unlocked && rbw get 'pi spiredive api key'",
-    "xai": "!rbw unlocked && rbw get 'pi spiredive api key'",
-    "typesafe": "!rbw unlocked && rbw get 'pi commandcode api key'",
+slots = {
+    "deepseek": "spiredive",
+    "openai": "spiredive",
+    "xai": "spiredive",
+    "typesafe": "commandcode",
 }
-for provider in commands:
+for provider in slots:
     if provider in auth and (
         not isinstance(auth[provider], dict)
         or auth[provider].get("type") != "api_key"
@@ -51,7 +53,21 @@ for provider in commands:
             "explicitly remove the conflicting login before applying."
         )
 
-for provider, command in commands.items():
+helper = Path.home() / ".local/bin/pi-machine-key"
+installed = helper.is_file() and os.access(helper, os.X_OK)
+if not installed:
+    try:
+        (Path.home() / ".local/state/pi/machine-keys").lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        sys.exit("Install ~/.local/bin/pi-machine-key before applying Pi auth.")
+
+for provider, slot in slots.items():
+    if installed:
+        command = f'!"$HOME/.local/bin/pi-machine-key" get {slot}'
+    else:
+        command = f"!rbw unlocked && rbw get 'pi {slot} api key'"
     auth[provider] = {**auth.get(provider, {}), "type": "api_key", "key": command}
 
 json.dump(auth, sys.stdout, ensure_ascii=False, indent=2, allow_nan=False)

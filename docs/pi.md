@@ -36,8 +36,9 @@ The shared shell profile exports `PI_CODING_AGENT_DIR` and
 | Mutable sessions and child-tree stores | `~/.local/state/pi/agent/sessions` |
 
 Existing environment overrides remain effective. Start Pi from the project it
-should work on. Unlock `rbw` before the process first resolves a provider key;
-this is a live vault operation, not an offline setup check.
+should work on. [Enroll machine tokens](pi-authentication.md#restore-pi-without-unlocking-the-vault)
+for unattended startup. For slots that still use `rbw`, unlock the vault before
+the first lookup.
 
 ```sh
 cd /path/to/project
