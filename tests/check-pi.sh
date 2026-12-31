@@ -180,7 +180,7 @@ common_packages = {
     "npm:@oai404iao/pi-subagent@1.6.1",
     "npm:@oai404iao/pi-rsi@0.1.0",
     "npm:pi-open-artifacts@0.42.0",
-    "npm:pi-tidy@0.14.0",
+    "npm:pi-tidy@0.15.1",
 }
 expected_defaults = {
     "$schema": "https://pi.dev/schemas/settings.schema.json",
