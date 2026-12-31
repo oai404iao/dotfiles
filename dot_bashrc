@@ -1,17 +1,12 @@
-toolchains_profile="${XDG_CONFIG_HOME:-$HOME/.config}/shell/toolchains.sh"
-[ -r "$toolchains_profile" ] && . "$toolchains_profile"
-unset toolchains_profile
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+if ! shopt -q login_shell && [[ -r $XDG_CONFIG_HOME/shell/env.sh ]]; then
+    . "$XDG_CONFIG_HOME/shell/env.sh"
+fi
 
-case $- in
-    *i*) ;;
-    *) return ;;
-esac
+[[ $- == *i* ]] || return
+[[ -r $XDG_CONFIG_HOME/shell/interactive.sh ]] && . "$XDG_CONFIG_HOME/shell/interactive.sh"
 
-interactive_profile="${XDG_CONFIG_HOME:-$HOME/.config}/shell/interactive.sh"
-[ -r "$interactive_profile" ] && . "$interactive_profile"
-unset interactive_profile
-
-for rc_file in "${XDG_CONFIG_HOME:-$HOME/.config}"/bash/rc.d/*.bash; do
+for rc_file in "$XDG_CONFIG_HOME"/bash/rc.d/*.bash; do
     [ -r "$rc_file" ] && . "$rc_file"
 done
 unset rc_file

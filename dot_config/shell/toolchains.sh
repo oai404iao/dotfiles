@@ -10,6 +10,10 @@ export XDG_CACHE_HOME
 export XDG_DATA_HOME
 export XDG_STATE_HOME
 
+: "${PI_CODING_AGENT_DIR:=$XDG_CONFIG_HOME/pi/agent}"
+: "${PI_CODING_AGENT_SESSION_DIR:=$XDG_STATE_HOME/pi/agent/sessions}"
+export PI_CODING_AGENT_DIR PI_CODING_AGENT_SESSION_DIR
+
 : "${NPM_CONFIG_CACHE:=$XDG_CACHE_HOME/npm}"
 : "${NPM_CONFIG_USERCONFIG:=$XDG_CONFIG_HOME/npm/npmrc}"
 : "${NODE_REPL_HISTORY:=$XDG_STATE_HOME/node_repl_history}"
@@ -81,41 +85,34 @@ if [ -n "${JAVA_HOME-}" ]; then
     export JAVA_HOME
 fi
 
-# New shells must not inherit an old nvm runtime ahead of pnpm's user bins.
+# Keep project paths ahead of the managed tools, even when /etc/profile
+# already appended pnpm after the system Node. Preserve empty PATH fields.
+toolchain_bins="$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:$PNPM_HOME/bin:$PNPM_HOME${JAVA_HOME:+:$JAVA_HOME/bin}"
+toolchain_pending=$toolchain_bins
 toolchain_nvm_dir="${NVM_DIR:-$XDG_DATA_HOME/nvm}"
-toolchain_remaining=${PATH-}
+toolchain_remaining=${PATH:+$PATH:}
 toolchain_path=
 toolchain_separator=
-while :; do
+while [ -n "$toolchain_remaining" ]; do
     toolchain_entry=${toolchain_remaining%%:*}
+    toolchain_remaining=${toolchain_remaining#*:}
     case "$toolchain_entry" in
-        "$toolchain_nvm_dir"/versions/node/*/bin | "$toolchain_nvm_dir"/versions/io.js/*/bin | "$toolchain_nvm_dir"/bin) ;;
-        *)
-            toolchain_path="$toolchain_path$toolchain_separator$toolchain_entry"
-            toolchain_separator=:
+        "$toolchain_nvm_dir"/versions/node/*/bin | "$toolchain_nvm_dir"/versions/io.js/*/bin | \
+        "$toolchain_nvm_dir"/bin | "$PI_CODING_AGENT_DIR/bin") continue ;;
+    esac
+    case ":$toolchain_bins:" in
+        *":$toolchain_entry:"*) continue ;;
+    esac
+    case "$toolchain_entry" in
+        /usr/local/sbin | /usr/local/bin | /usr/sbin | /usr/bin | /sbin | /bin)
+            toolchain_entry="${toolchain_pending:+$toolchain_pending:}$toolchain_entry"
+            toolchain_pending=
             ;;
     esac
-    case "$toolchain_remaining" in
-        *:*) toolchain_remaining=${toolchain_remaining#*:} ;;
-        *) break ;;
-    esac
+    toolchain_path="$toolchain_path$toolchain_separator$toolchain_entry"
+    toolchain_separator=:
 done
-PATH=$toolchain_path
-unset toolchain_nvm_dir toolchain_remaining toolchain_path toolchain_separator toolchain_entry
-unset NVM_DIR NVM_BIN NVM_INC
-
-for tool_bin in \
-    "${JAVA_HOME:+$JAVA_HOME/bin}" \
-    "$PNPM_HOME" \
-    "$PNPM_HOME/bin" \
-    "$GOPATH/bin" \
-    "$CARGO_HOME/bin"
-do
-    [ -n "$tool_bin" ] || continue
-    case ":${PATH-}:" in
-        *":$tool_bin:"*) ;;
-        *) PATH="$tool_bin${PATH:+:$PATH}" ;;
-    esac
-done
-unset tool_bin
+PATH="$toolchain_path${toolchain_pending:+$toolchain_separator$toolchain_pending}:$PI_CODING_AGENT_DIR/bin"
 export PATH
+unset toolchain_bins toolchain_pending toolchain_nvm_dir toolchain_remaining
+unset toolchain_path toolchain_separator toolchain_entry NVM_DIR NVM_BIN NVM_INC

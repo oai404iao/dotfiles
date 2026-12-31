@@ -41,6 +41,7 @@ mkdir -p \
     export HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
     export JAVA_HOME PATH
 
+    unset PI_CODING_AGENT_DIR PI_CODING_AGENT_SESSION_DIR
     unset NVM_DIR NPM_CONFIG_CACHE NPM_CONFIG_USERCONFIG NODE_REPL_HISTORY
     unset PNPM_HOME CARGO_HOME RUSTUP_HOME GOPATH GOMODCACHE GOCACHE
     unset GRADLE_USER_HOME _JAVA_OPTIONS MAVEN_ARGS DOCKER_CONFIG
@@ -71,9 +72,9 @@ mkdir -p \
     [ "$NUGET_HTTP_CACHE_PATH" = "$fake_cache/nuget/http-cache" ]
     [ "$NUGET_PLUGINS_CACHE_PATH" = "$fake_cache/nuget/plugins-cache" ]
 
-    expected_path="$fake_data/cargo/bin:$fake_data/go/bin"
+    expected_path="$fake_home/.local/bin:$fake_data/cargo/bin:$fake_data/go/bin"
     expected_path="$expected_path:$fake_data/pnpm/bin:$fake_data/pnpm"
-    expected_path="$expected_path:$fake_jvm/bin:/usr/bin:/bin"
+    expected_path="$expected_path:$fake_jvm/bin:/usr/bin:/bin:$fake_config/pi/agent/bin"
     [ "$PATH" = "$expected_path" ]
 
     original_path=$PATH
@@ -106,40 +107,48 @@ mkdir -p \
     [ "$_JAVA_OPTIONS" = "-Xmx1g -Djava.util.prefs.userRoot=$test_root/custom-java" ]
 )
 
-mkdir -p "$fake_config/shell"
-cat >"$fake_config/shell/toolchains.sh" <<'EOF'
-TOOLCHAINS_ENTRYPOINT_LOADED=1
-export TOOLCHAINS_ENTRYPOINT_LOADED
+fixture_source="$test_root/source"
+mkdir -p "$fixture_source/dot_config"
+cp "$repo_dir/.chezmoiignore" "$repo_dir/.chezmoiremove" \
+    "$repo_dir/dot_bash_profile" "$repo_dir/dot_bashrc" "$repo_dir/dot_zshenv" "$fixture_source/"
+cp -R "$repo_dir/dot_config/bash" "$repo_dir/dot_config/zsh" \
+    "$repo_dir/dot_config/shell" "$fixture_source/dot_config/"
+cat >"$test_root/shell.toml" <<EOF
+mode = "file"
+[data]
+graphical = true
+niri = true
+sshAgent = true
 EOF
+chezmoi --config "$test_root/shell.toml" --source "$fixture_source" \
+    --destination "$fake_home" --cache "$test_root/chezmoi-cache" \
+    --persistent-state "$test_root/shell-state.boltdb" apply --exclude scripts,encrypted
 
-for shell_entrypoint in \
-    "$repo_dir/dot_config/shell/profile.sh" \
-    "$repo_dir/dot_zshenv" \
-    "$repo_dir/dot_bashrc"
-do
-    case "$shell_entrypoint" in
-        *dot_zshenv)
-            env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" \
-                PATH="/usr/bin:/bin" ENTRYPOINT="$shell_entrypoint" \
-                zsh -f -c 'source "$ENTRYPOINT"; [[ $TOOLCHAINS_ENTRYPOINT_LOADED = 1 ]]'
-            ;;
-        *dot_bashrc)
-            env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" \
-                PATH="/usr/bin:/bin" ENTRYPOINT="$shell_entrypoint" \
-                bash --noprofile --norc -c '. "$ENTRYPOINT"; [ "$TOOLCHAINS_ENTRYPOINT_LOADED" = 1 ]'
-            ;;
-        *)
-            env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" \
-                PATH="/usr/bin:/bin" ENTRYPOINT="$shell_entrypoint" \
-                sh -c '. "$ENTRYPOINT"; [ "$TOOLCHAINS_ENTRYPOINT_LOADED" = 1 ]'
-            ;;
-    esac
-done
+startup() {
+    env -i HOME="$fake_home" TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/bin \
+        XDG_RUNTIME_DIR="$test_root/run" "$@"
+}
 
+startup SSH_CONNECTION=fixture zsh -c '
+    [[ $LANG = en_US.UTF-8 && ${#:-中} = 1 ]] || exit 1
+    [[ $SSH_AUTH_SOCK = $XDG_RUNTIME_DIR/rbw/ssh-agent-socket ]] || exit 1
+    [[ $DSH_HOME = $XDG_DATA_HOME/dsh && $AGY_CLI_AUTO_COMPACT_OVERRIDE = 200K ]] || exit 1
+    [[ -z $PASEO_HOME$HISTFILE$GPG_TTY$SUDO_ASKPASS ]] || exit 1
+    exec bash -c '\''[[ $(locale charmap) = UTF-8 && $(printf 中 | wc -m) = 1 ]]'\''
+' >"$test_root/startup-output" 2>&1
+[ ! -s "$test_root/startup-output" ]
+startup SSH_CONNECTION=fixture SSH_AUTH_SOCK=/forwarded LANG=C LC_TIME=C \
+    DSH_HOME=/custom AGY_CLI_AUTO_COMPACT_OVERRIDE=90K EDITOR=vi zsh -c '
+    [[ $DSH_HOME = /custom && $AGY_CLI_AUTO_COMPACT_OVERRIDE = 90K && $EDITOR = vi ]] || exit 1
+    [[ $SSH_AUTH_SOCK = /forwarded && $LANG = C && $LC_TIME = C ]]
+'
+startup bash -c '[[ -z $PNPM_HOME$BASH_ENV ]]'
+
+# Standalone consumers source the profile without a preceding .zshenv.
 for interpreter in sh bash zsh; do
     for home_case in default empty xdg override; do
-        env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" \
-            PATH="/usr/bin:/bin" ENTRYPOINT="$repo_dir/dot_config/shell/profile.sh" \
+        env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" ZDOTDIR="$test_root" \
+            PATH="/usr/bin:/bin" ENTRYPOINT="$fake_config/shell/profile.sh" \
             HOME_CASE="$home_case" TEST_ROOT="$test_root" \
             "$interpreter" -c '
                 expected="$HOME/.local/share/dsh"
@@ -184,7 +193,7 @@ for helper_case in absent nonexecutable executable; do
     for interpreter in sh bash zsh; do
         for value_case in unset empty custom; do
             env -i HOME="$askpass_home" XDG_CONFIG_HOME="$fake_config" \
-                PATH="/usr/bin:/bin" ENTRYPOINT="$repo_dir/dot_config/shell/profile.sh" \
+                PATH="/usr/bin:/bin" ENTRYPOINT="$fake_config/shell/profile.sh" \
                 HELPER_CASE="$helper_case" VALUE_CASE="$value_case" \
                 "$interpreter" -c '
                     case "$VALUE_CASE" in
@@ -367,15 +376,9 @@ for invalid in ("[]", "key: [", "---\n{}\n---\n{}",
     result = subprocess.run(["sh", str(modifier)], input=invalid, text=True, capture_output=True)
     assert result.returncode != 0 and not result.stdout, invalid
 PY
-    fixture_source="$test_root/source"
-    mkdir -p "$fixture_source/dot_config" "$fixture_source/dot_local/bin"
-    cp "$repo_dir/.chezmoiignore" "$repo_dir/.chezmoiremove" \
-        "$repo_dir/dot_bash_profile" "$repo_dir/dot_bashrc" \
-        "$repo_dir/dot_zshenv" "$fixture_source/"
-    cp -R "$repo_dir/dot_config/bash" "$repo_dir/dot_config/zsh" \
-        "$repo_dir/dot_config/shell" "$repo_dir/dot_config/pnpm" \
-        "$repo_dir/dot_config/herdr" "$repo_dir/dot_config/herdr-app" \
-        "$fixture_source/dot_config/"
+    mkdir -p "$fixture_source/dot_local/bin"
+    cp -R "$repo_dir/dot_config/pnpm" "$repo_dir/dot_config/herdr" \
+        "$repo_dir/dot_config/herdr-app" "$fixture_source/dot_config/"
     cp -R "$repo_dir/dot_gemini" "$fixture_source/"
     printf '%s\n' '{}' >"$fixture_source/dot_gemini/oauth_creds.json"
     printf '%s\n' 'unmanaged fixture' >"$fixture_source/dot_gemini/antigravity-cli/history.jsonl"
@@ -507,7 +510,7 @@ for tool_dir in "$fake_data/pnpm/bin" "$fake_data/nvm/versions/node/v24/bin"; do
     done
 done
 for interpreter in sh bash zsh; do
-    env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" \
+    env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" ZDOTDIR="$test_root" \
         XDG_DATA_HOME="$fake_data" XDG_STATE_HOME="$fake_state" \
         NVM_DIR="$fake_data/nvm" NVM_BIN="$fake_data/nvm/versions/node/v24/bin" \
         NVM_INC="$fake_data/nvm/versions/node/v24/include/node" \
@@ -520,17 +523,75 @@ for interpreter in sh bash zsh; do
             done
             [ -z "${NVM_DIR+x}${NVM_BIN+x}${NVM_INC+x}" ] || exit 1
             case "$PATH" in *"$XDG_DATA_HOME/nvm"*) exit 1 ;; esac
-            case "$PATH" in *:) ;; *) exit 1 ;; esac
+            case "$PATH" in *::$PI_CODING_AGENT_DIR/bin) ;; *) exit 1 ;; esac
             original_path=$PATH
             . "$TOOLCHAINS"
             [ "$PATH" = "$original_path" ]
         '
 done
 
-mkdir -p "$fake_config/zsh"
-cp "$repo_dir/dot_zshenv" "$fake_home/.zshenv"
-cp "$repo_dir/dot_config/zsh/dot_zshenv" "$fake_config/zsh/.zshenv"
-cp "$repo_dir/dot_config/shell/toolchains.sh" "$fake_config/shell/toolchains.sh"
+local_bin="$fake_home/.local/bin"
+pi_bin="$fake_config/pi/agent/bin"
+project="$test_root/project bin"
+mkdir -p "$local_bin" "$pi_bin" "$project" "$fake_state/bash"
+touch "$local_bin/pi" "$pi_bin/ls" "$pi_bin/pi-fallback" "$project/node"
+chmod +x "$local_bin/pi" "$pi_bin/ls" "$pi_bin/pi-fallback" "$project/node"
+for interpreter in bash zsh; do
+    startup LANG=en_US.UTF-8 LC_ALL=C LC_TIME=C "$interpreter" -lc '
+        [ "$LANG:$LANGUAGE:${LC_ALL-}:${LC_TIME-}" = zh_CN.UTF-8:zh_CN:zh:: ] || exit 1
+        for tool in node npm npx; do
+            [ "$(command -v "$tool")" = "$PNPM_HOME/bin/$tool" ] || exit 1
+        done
+        [ "$EDITOR" = nvim ] || exit 1
+        [ "$(command -v pi)" = "$HOME/.local/bin/pi" ] || exit 1
+        [ "$(command -v pi-fallback)" = "$PI_CODING_AGENT_DIR/bin/pi-fallback" ]
+    '
+    startup PATH="$project:$pi_bin:/usr/bin:$local_bin::$local_bin:" PROJECT="$project" \
+        "$interpreter" -lc '
+            [ "$(command -v node)" = "$PROJECT/node" ] || exit 1
+            [ "$(command -v ls)" = /usr/bin/ls ] || exit 1
+            case "$PATH" in *:/usr/bin::*) ;; *) exit 1 ;; esac
+        '
+    startup WAYLAND_DISPLAY=wayland-1 LANG=en_US.UTF-8 LC_TIME=C "$interpreter" -lc '
+        [ "$LANG:$LC_TIME" = en_US.UTF-8:C ]
+    '
+    startup SSH_CONNECTION=fixture zsh -c 'exec "$@"' remote "$interpreter" -lc '
+        [ "$LANG" = en_US.UTF-8 ] && [ "$(printf 中 | wc -m)" = 1 ]
+    '
+    for mode in -ic -lic; do
+        startup LC_ALL=C LC_TIME=C "$interpreter" "$mode" '
+            [ "$EDITOR:$VISUAL:$PAGER:$LESS" = nvim:nvim:less:-R ] || exit 1
+            [ "$LANG:$LANGUAGE:${LC_ALL-}:${LC_TIME-}" = en_US.UTF-8:en_US:en:: ]
+        ' </dev/null 2>"$test_root/interactive-error"
+    done
+done
+
+printf 'one\ntwo\n' >"$fake_state/bash/history"
+printf 'echo loaded >> "$HOME/completions"\n' >"$fake_home/.bash_completion"
+printf 'history\nexit\n' | startup script -qec 'bash -i' /dev/null >"$test_root/pty"
+[ "$(grep -c '  one' "$test_root/pty")" = 1 ]
+if [ -r /usr/share/bash-completion/bash_completion ]; then
+    [ "$(cat "$fake_home/completions")" = loaded ]
+fi
+
+startup zsh -ic '[[ $ZSHZ_DATA = $XDG_STATE_HOME/zsh/z ]] && (( ! $+functions[gui] ))'
+startup _Z_DATA=/custom zsh -ic '[[ $ZSHZ_DATA = /custom ]]'
+if command -v zip >/dev/null 2>&1; then
+    (
+        cd "$fake_home"
+        : > ./-input
+        startup zsh -ic 'c -input && c -input -selected.zip' >/dev/null
+        python3 - <<'PY'
+import zipfile
+
+for name in ("archive.zip", "-selected.zip"):
+    assert zipfile.ZipFile(name).namelist() == ["-input"]
+PY
+    )
+else
+    printf '%s\n' 'SKIP: Zsh archive checks (zip unavailable)'
+fi
+
 for zsh_mode in -c -ic; do
     env -i HOME="$fake_home" XDG_CONFIG_HOME="$fake_config" \
         XDG_DATA_HOME="$fake_data" XDG_STATE_HOME="$fake_state" \

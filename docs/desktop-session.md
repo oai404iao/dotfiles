@@ -30,8 +30,8 @@ unchanged.
 sudo pacman -S --needed sudo zenity
 ```
 
-2. On an existing machine, back up both targets if present, review the
-   sanitized diff, and apply only these files:
+2. With the [shared shell files](shell.md#startup-and-ownership) installed,
+   back up both targets if present, review the diff and apply only these files:
 
 ```sh
 chezmoi diff --skip-secrets --exclude=encrypted \
@@ -180,13 +180,15 @@ confirm them with `locale -a`. This repository does not edit `/etc/locale.gen`.
 
 | Environment | Defaults | How it gets them |
 |---|---|---|
-| Login, desktop, user services | `LANG=zh_CN.UTF-8`, `LANGUAGE=zh_CN:zh` | Shared login profile and user environment; no persistent `LC_ALL` |
+| Desktop startup and user services | `LANG=zh_CN.UTF-8`, `LANGUAGE=zh_CN:zh` | Graphical login profile and user environment; no persistent `LC_ALL` |
 | Interactive Bash/Zsh | `LANG=en_US.UTF-8`, `LANGUAGE=en_US:en` | `~/.config/shell/interactive.sh`, sourced only interactively |
 | `gui` launches on Niri | Desktop's environment | Compositor spawn, not the caller's terminal environment |
 
-Both shell layers clear inherited `LC_*` overrides before selecting their
-locale. `niri-session` imports the login environment before graphical services
-start, so an English parent shell cannot override the desktop categories.
+On graphical hosts, `niri-session` imports a local login environment before
+the display starts. The profile clears inherited `LC_*` overrides there, even
+when starting from an English console. SSH and login commands inside a running
+desktop retain their locale. Interactive shells always clear category overrides
+and select English.
 
 ### Launch an application with the desktop locale
 
@@ -198,7 +200,8 @@ the shared interactive `gui` helper to launch through the compositor instead:
 gui nautilus "$HOME/Documents"
 ```
 
-It delegates to `niri msg action spawn -- "$@"`, launching asynchronously
+The helper requires `NIRI_SOCKET` and the `niri` command. It delegates to
+`niri msg action spawn -- "$@"`, launching asynchronously
 with Niri's desktop environment. It does not wait for the application or
 preserve the caller's working directory; pass absolute file paths. This
 requires a running Niri session, and application-specific language settings
@@ -210,7 +213,7 @@ Back up and review these explicit targets before applying them:
 
 | Target | Responsibility |
 |---|---|
-| `~/.config/shell/profile.sh` | Chinese login defaults; clears inherited category overrides |
+| `~/.config/shell/profile.sh` | Chinese desktop startup defaults; clears inherited category overrides |
 | `~/.config/shell/interactive.sh` | English interactive defaults and `gui` helper |
 | `~/.config/environment.d/10-locale.conf` | Chinese user-service defaults |
 

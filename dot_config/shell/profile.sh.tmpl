@@ -1,0 +1,21 @@
+# Arch's /etc/profile sets EDITOR=vim before the user profile runs.
+[ "${EDITOR-}" != vim ] || EDITOR=nvim
+. "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh"
+
+{{ if .graphical -}}
+# niri-session imports a local login shell's environment before starting
+# the compositor. Leave SSH and commands inside a running desktop alone.
+if [ -z "${SSH_CONNECTION-}${SSH_CLIENT-}${SSH_TTY-}" ] &&
+    [ -z "${WAYLAND_DISPLAY-}${DISPLAY-}${NIRI_SOCKET-}" ]; then
+    unset LC_ALL LC_ADDRESS LC_COLLATE LC_CTYPE LC_IDENTIFICATION LC_MEASUREMENT
+    unset LC_MESSAGES LC_MONETARY LC_NAME LC_NUMERIC LC_PAPER LC_TELEPHONE LC_TIME
+    export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh
+fi
+
+if [ -x "$HOME/.local/bin/sudo-askpass" ]; then
+    : "${SUDO_ASKPASS:=$HOME/.local/bin/sudo-askpass}"
+    export SUDO_ASKPASS
+fi
+{{ end }}
+: "${PASEO_HOME:=$XDG_DATA_HOME/paseo}"
+export PASEO_HOME

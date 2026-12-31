@@ -9,9 +9,11 @@ export LANG
 export LANGUAGE
 
 # Let Niri launch GUI apps with the desktop environment, not this shell's.
-gui() {
-    niri msg action spawn -- "$@"
-}
+if [ -n "${NIRI_SOCKET-}" ] && command -v niri >/dev/null 2>&1; then
+    gui() {
+        niri msg action spawn -- "$@"
+    }
+fi
 
 if GPG_TTY=$(tty 2>/dev/null); then
     export GPG_TTY

@@ -1,7 +1,6 @@
-alias d="aria2c -x12 -s12"
-alias icat="kitten icat"
-alias nv="nvim"
-alias vim="nvim"
+(( $+commands[aria2c] )) && alias d="aria2c -x12 -s12"
+(( $+commands[kitten] )) && alias icat="kitten icat"
+(( $+commands[nvim] )) && alias nv="nvim" vim="nvim"
 
 c() {
     if (( $# < 1 )); then
@@ -25,5 +24,6 @@ c() {
         fi
     done
 
-    command zip -r -- "$output" "${inputs[@]}"
+    [[ $output == -* ]] && output="./$output"
+    command zip -r "$output" -- "${inputs[@]}"
 }

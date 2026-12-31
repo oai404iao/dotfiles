@@ -93,10 +93,8 @@ cp "$ssh_source_dir/private_config.d/private_90-defaults.conf" \
     "$fixture_source/private_dot_ssh/private_config.d/private_90-defaults.conf"
 cp "$repo_dir/dot_config/environment.d/20-rbw-ssh-agent.conf" \
     "$fixture_source/dot_config/environment.d/20-rbw-ssh-agent.conf"
-cp "$repo_dir/dot_config/shell/profile.sh" \
-    "$fixture_source/dot_config/shell/profile.sh"
-cp "$repo_dir/dot_config/shell/ssh-agent.sh" \
-    "$fixture_source/dot_config/shell/ssh-agent.sh"
+cp "$repo_dir/dot_zshenv" "$fixture_source/"
+cp "$repo_dir/dot_config/shell/"* "$fixture_source/dot_config/shell/"
 
 age-keygen -o "$tmp_dir/fixture-age-key.txt" >/dev/null 2>&1
 fixture_recipient=$(age-keygen -y "$tmp_dir/fixture-age-key.txt")
@@ -420,6 +418,8 @@ chezmoi --cache "$tmp_dir/true-private-cache" \
 [ -f "$transition_home/.ssh/identities/private.pub" ]
 [ -f "$transition_home/.config/environment.d/20-rbw-ssh-agent.conf" ]
 [ -f "$transition_home/.config/shell/ssh-agent.sh" ]
+env -i HOME="$transition_home" PATH=/usr/bin XDG_RUNTIME_DIR="$tmp_dir" \
+    zsh -c '[[ -z $SSH_AUTH_SOCK ]]'
 
 excluded_home="$tmp_dir/excluded-home"
 excluded_config="$tmp_dir/excluded.toml"
@@ -486,7 +486,6 @@ cmp -s "$fixture_home_root/other-host/.ssh/authorized_keys" "$fixture_keys/priva
     [ "$SSH_AUTH_SOCK" = "/tmp/forwarded-agent" ]
 )
 
-grep -Fq 'shell/ssh-agent.sh' "$repo_dir/dot_config/shell/profile.sh"
 [ "$(cat "$repo_dir/dot_config/environment.d/20-rbw-ssh-agent.conf")" = \
     'SSH_AUTH_SOCK=${XDG_RUNTIME_DIR}/rbw/ssh-agent-socket' ]
 

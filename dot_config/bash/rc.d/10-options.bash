@@ -8,4 +8,3 @@ HISTSIZE=10000
 HISTFILESIZE=10000
 
 [ -d "${HISTFILE%/*}" ] || command mkdir -p -- "${HISTFILE%/*}"
-history -r "$HISTFILE" 2>/dev/null || true

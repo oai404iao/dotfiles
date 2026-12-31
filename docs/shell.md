@@ -1,34 +1,54 @@
 # Configure the shell environment
 
-Bash and Zsh share a public POSIX login environment but keep completion,
-options, bindings, and prompts in their own modules. Both configurations
-deploy regardless of the `shell` preference; chezmoi does not change the
-account's login shell.
+Bash and Zsh share a POSIX environment. Both configurations deploy regardless
+of the `shell` preference. Chezmoi does not change the account's login shell.
 
 ## Startup and ownership
 
-| Source | Role |
+| Startup | Managed files in order |
 |---|---|
-| `dot_config/shell/profile.sh` | Login/session XDG paths, Chinese locale, editor/pager, Pi paths, optional askpass and SSH socket |
-| `dot_config/shell/toolchains.sh` | Shared language-tool paths; also loaded by non-login shell entrypoints |
-| `dot_config/shell/interactive.sh` | English interactive locale, `gui`, and terminal-specific `GPG_TTY` |
-| `dot_bash_profile`, `dot_bashrc`, `dot_config/bash/rc.d/` | Bash startup and interactive modules |
-| `dot_zshenv`, `dot_config/zsh/` | Zsh XDG entrypoint and ordered modules |
-| `dot_config/p10k/p10k.zsh` | Powerlevel10k preferences |
+| Zsh command or script, including ordinary SSH commands | `~/.zshenv` loads `shell/env.sh` |
+| Non-login Bash that reads `~/.bashrc` | `~/.bashrc` loads `shell/env.sh` |
+| Login Bash or Zsh | `~/.bash_profile` or `$ZDOTDIR/.zprofile` loads `shell/profile.sh` after `/etc/profile`. The profile loads `shell/env.sh` once. |
+| Interactive Bash or Zsh | After the above, `~/.bashrc` or `$ZDOTDIR/.zshrc` loads `shell/interactive.sh` and the shell's ordered `rc.d` modules |
+| Ordinary `bash -c`, Bash scripts and `sh` | Inherit the parent environment. No global `BASH_ENV` or `ENV`. |
 
-`~/.zshenv` sets `ZDOTDIR` to `$XDG_CONFIG_HOME/zsh`. The managed XDG
+Paths under `shell/` are relative to `$XDG_CONFIG_HOME`, normally `~/.config`.
+`~/.zshenv` sets `ZDOTDIR` to `$XDG_CONFIG_HOME/zsh` even on login. The XDG
 `.zshenv` delegates to the home entrypoint when `ZDOTDIR` was inherited.
-Keep startup fast, silent where required, and secret-free. Do not fetch
-credentials from shell startup.
 
-Niri's login environment uses `LANG=zh_CN.UTF-8` and `LANGUAGE=zh_CN:zh`;
-interactive shells use `en_US.UTF-8` and `en_US:en`. Neither persists `LC_ALL`.
-See [desktop locale](desktop.md#locale-split) for GUI launches and user services.
+- `env.sh` loads `toolchains.sh` for XDG roots, tool settings and PATH. It
+  defaults `LANG` to `en_US.UTF-8` when neither `LANG` nor `LC_ALL` is set,
+  leaving category overrides intact. It supplies editor and pager defaults
+  without replacing explicit choices. With `sshAgent=true` it also loads
+  `ssh-agent.sh` without replacing a forwarded socket or unlocking an agent.
+  Keep this layer silent and free of credentials, prompts and terminal setup.
+- `profile.sh` adds session settings, including graphical askpass and
+  `PASEO_HOME`. On graphical machines, a local login before
+  the display starts sets Chinese for `niri-session`. SSH and commands inside
+  a running desktop retain their incoming locale.
+- `interactive.sh` clears locale overrides, sets all categories to English
+  and refreshes `GPG_TTY`. See [desktop locale](desktop-session.md#locale-split)
+  for `gui` and user services. Zsh loads the Powerlevel10k preferences from
+  `$XDG_CONFIG_HOME/p10k/p10k.zsh` and defaults the `z` database to
+  `$XDG_STATE_HOME/zsh/z`. `ZSHZ_DATA` or `_Z_DATA` can select an existing
+  database. Startup does not move `~/.z`.
+
+Deploy `toolchains.sh`, `env.sh` and `profile.sh` together before switching
+entrypoints. Reapply `env.sh` when changing `sshAgent` and `profile.sh` when
+changing `graphical`. Both are rendered from `.tmpl` sources.
 
 ## Toolchain paths
 
 `toolchains.sh` preserves explicit non-empty overrides and supplies XDG
 defaults. It configures paths, not installations or automatic data migration.
+
+The first standard system bin directory marks where user tools go. Project
+directories ahead of it keep priority. `~/.local/bin` supplies the Pi launcher;
+`$PI_CODING_AGENT_DIR/bin` comes last so bundled tools such as `fd` only fill
+gaps. The same ordering applies when Arch has appended pnpm after `/usr/bin`.
+Arch's login scripts can replace `PNPM_HOME` and `EDITOR` before the managed
+profile runs. The profile selects `nvim` over the system `vim` default.
 
 | Tool | Default location / behavior |
 |---|---|
@@ -41,8 +61,10 @@ defaults. It configures paths, not installations or automatic data migration.
 | Docker | `$XDG_CONFIG_HOME/docker` |
 | .NET / NuGet | CLI data under `$XDG_DATA_HOME/dotnet`; bundle/package/HTTP/plugin caches under `$XDG_CACHE_HOME` |
 
-The shared login environment also exports `DSH_HOME`, defaulting to
-`$XDG_DATA_HOME/dsh`. DSH keeps its configuration, credentials, and runtime
+`env.sh` defaults `DSH_HOME` to `$XDG_DATA_HOME/dsh` and
+`AGY_CLI_AUTO_COMPACT_OVERRIDE` to `200K`, including in non-login terminals
+and SSH commands that read the shared environment. Both respect explicit
+values. DSH keeps its configuration, credentials, and runtime
 data together there; the whole root stays unmanaged. Existing `~/.dsh` data
 is not moved automatically. Set an override in the launch environment, not in
 DSH's `.env` file.

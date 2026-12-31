@@ -8,7 +8,7 @@ and optional standalone service-proxy listener are explicitly disabled.
 ## Prepare and deploy
 
 1. Prepare [pnpm and the user Node runtime](shell.md#user-level-nodejs), deploy
-   the shared shell profile/toolchains, and explicitly install the CLI:
+   the [shared shell files](shell.md#startup-and-ownership), and install the CLI:
 
    ```sh
    pnpm add -g @getpaseo/cli

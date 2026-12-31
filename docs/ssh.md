@@ -100,8 +100,11 @@ payload is not proof of a trusted author.
 
 ## Agent lifecycle
 
-The managed environment selects `$XDG_RUNTIME_DIR/rbw/ssh-agent-socket` while
-preserving an existing `SSH_AUTH_SOCK`, such as a forwarded agent. There is
+With `sshAgent=true`, `shell/env.sh` loads `ssh-agent.sh` for ordinary Zsh
+commands as well as logins. It selects `$XDG_RUNTIME_DIR/rbw/ssh-agent-socket`
+while preserving an existing `SSH_AUTH_SOCK`, such as a forwarded agent.
+Reapply `shell/env.sh` when disabling the capability. This stops new shells
+from sourcing a retained helper but does not clear inherited sockets. There is
 no managed systemd service or automatic unlock. `rbw unlock` starts the
 background agent when necessary.
 
@@ -193,6 +196,8 @@ Backups and key imports below contain secrets and must remain private.
    chezmoi apply --exclude=scripts \
        "$HOME/.config/environment.d/20-rbw-ssh-agent.conf" \
        "$HOME/.config/shell/ssh-agent.sh" \
+       "$HOME/.config/shell/toolchains.sh" \
+       "$HOME/.config/shell/env.sh" \
        "$HOME/.config/shell/profile.sh"
    chezmoi apply --exclude=scripts "$HOME/.ssh/config" "$HOME/.ssh/config.d"
    ```

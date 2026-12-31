@@ -1,6 +1,7 @@
 typeset -g ZSH="${ZSH:-$HOME/.oh-my-zsh}"
 typeset -g ZSH_CACHE_DIR="$XDG_CACHE_HOME/oh-my-zsh"
 typeset -g ZSH_COMPDUMP="$XDG_CACHE_HOME/zsh/zcompdump-$ZSH_VERSION"
+: "${ZSHZ_DATA:=${_Z_DATA:-$XDG_STATE_HOME/zsh/z}}"
 
 command mkdir -p -- "$ZSH_CACHE_DIR" "${ZSH_COMPDUMP:h}"
 

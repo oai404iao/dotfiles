@@ -145,8 +145,11 @@ for custom in (False, True):
     }
     profile_dir = Path(roots["XDG_CONFIG_HOME"]) / "shell"
     profile_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("profile.sh", "toolchains.sh"):
-        shutil.copy2(repo / "dot_config/shell" / name, profile_dir / name)
+    shell = repo / "dot_config/shell"
+    shutil.copy2(shell / "toolchains.sh", profile_dir)
+    for name in ("profile.sh", "env.sh"):
+        rendered = run(command + ["execute-template", "--file", str(shell / f"{name}.tmpl")], env)
+        (profile_dir / name).write_text(rendered)
     pnpm_home = Path(roots["XDG_DATA_HOME"]) / "pnpm"
     fake = pnpm_home / "bin/paseo"
     fake.parent.mkdir(parents=True, exist_ok=True)

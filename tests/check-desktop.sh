@@ -4,18 +4,6 @@ set -eu
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 (
-    LANG="en_US.UTF-8"
-    LANGUAGE="en_US:en"
-    LC_ALL="en_US.UTF-8"
-    LC_TIME="en_US.UTF-8"
-    export LANG LANGUAGE LC_ALL LC_TIME
-
-    . "$repo_dir/dot_config/shell/profile.sh"
-    [ "$LANG" = "zh_CN.UTF-8" ]
-    [ "$LANGUAGE" = "zh_CN:zh" ]
-    [ -z "${LC_ALL+x}" ]
-    [ -z "${LC_TIME-}" ]
-
     LC_ALL="zh_CN.UTF-8"
     LC_TIME="zh_CN.UTF-8"
     export LC_ALL LC_TIME
@@ -48,7 +36,6 @@ fi
 for interpreter in sh bash zsh; do
     ENTRYPOINT="$repo_dir/dot_config/shell/interactive.sh" \
         "$interpreter" -c '
-            . "$ENTRYPOINT"
             niri() {
                 [ "$#" -eq 8 ] || return 1
                 [ "$1" = msg ] && [ "$2" = action ] &&
@@ -59,6 +46,8 @@ for interpreter in sh bash zsh; do
                     [ "$8" = "literal; \$value" ] || return 1
                 return "$spawn_status"
             }
+            NIRI_SOCKET=fixture
+            . "$ENTRYPOINT"
             spawn_status=0
             gui example-app "/path with spaces/file" --flag "literal; \$value" || exit 1
             spawn_status=23
@@ -202,11 +191,6 @@ else:
             if not custom_user_dirs.items() <= update_user_dirs().items():
                 raise SystemExit("XDG user directory update overwrites a custom download path")
     print(f"XDG user directory locale checks passed (retained fixtures: {user_dirs_fixture})")
-
-interactive_path = "shell/interactive.sh"
-for relative in ("dot_bashrc", "dot_config/zsh/dot_zshrc"):
-    if interactive_path not in (repo_dir / relative).read_text():
-        raise SystemExit(f"{relative} does not load the interactive locale")
 
 font_root = ET.parse(repo_dir / "dot_config/fontconfig/fonts.conf").getroot()
 aliases = {}
