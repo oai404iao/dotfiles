@@ -666,9 +666,38 @@ strictDepBuilds: true
     no_vault = {"HOME": str(home), "PATH": str(scratch / "empty-path")}
     initial = subprocess.run([helper, "status"], capture_output=True, check=True, env=no_vault)
     assert initial.stdout == b"spiredive: rbw\ncommandcode: rbw\n" and not keys.exists()
+
+    def import_rbw(slot, *, unlocked="1", get="", success=False):
+        result = subprocess.run(
+            [helper, "import-rbw", slot], capture_output=True, timeout=5,
+            env={**fixture_env, "PI_TEST_RBW_UNLOCKED": unlocked, "PI_TEST_RBW_GET": get,
+                 "PI_TEST_RBW_SLOT": str(keys / slot)},
+        )
+        assert (result.returncode == 0) == success and not result.stdout
+        assert b"synthetic-api-key" not in result.stderr
+        calls = rbw_log.read_text().splitlines()
+        rbw_log.write_text("")
+        return calls
+
+    assert import_rbw("spiredive", unlocked="0") == ["unlocked"]
+    assert import_rbw("spiredive", get="fail") == ["unlocked", "get pi spiredive api key"]
+    assert import_rbw("spiredive", get="empty") == ["unlocked", "get pi spiredive api key"]
+    assert not keys.exists()
+    assert import_rbw("spiredive", success=True) == ["unlocked", "get pi spiredive api key"]
+    assert resolve("openai", no_vault).stdout == b"synthetic-api-key"
+    first = (keys / "spiredive/token.age").read_bytes()
+    assert b"synthetic-api-key" not in first
+    assert not import_rbw("spiredive")
+    assert (keys / "spiredive/token.age").read_bytes() == first
     enroll("spiredive", b"synthetic-first")
     assert resolve("openai", no_vault).stdout == b"synthetic-first"
     check_vault(managed["typesafe"]["key"], "commandcode")
+    assert import_rbw("commandcode", get="occupy") == ["unlocked", "get pi commandcode api key"]
+    assert not import_rbw("commandcode")
+    (keys / "commandcode").rmdir()
+    assert import_rbw("commandcode", success=True) == ["unlocked", "get pi commandcode api key"]
+    assert resolve("typesafe", no_vault).stdout == b"synthetic-api-key"
+    print("Pi rbw import checks passed (locked, failed, create-only, concurrent slot, offline read)")
     enroll("commandcode", b"synthetic-second")
     enroll("spiredive", b"synthetic-rotated")
     enroll("spiredive", b"", success=False)

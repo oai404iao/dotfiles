@@ -2,6 +2,11 @@
 case "$*" in
     unlocked) [ "${PI_TEST_RBW_UNLOCKED:-0}" = 1 ]; exit $? ;;
     "get pi spiredive api key"|"get pi commandcode api key")
+        case "${PI_TEST_RBW_GET:-}" in
+            fail) printf 'synthetic-api-key\n' >&2; printf 'synthetic-api-key\n'; exit 1 ;;
+            empty) exit 0 ;;
+            occupy) mkdir -m 700 -- "${PI_TEST_RBW_SLOT:?}" || exit 1 ;;
+        esac
         printf '%s\n' 'synthetic-api-key'; exit 0 ;;
 esac
 case "$*" in

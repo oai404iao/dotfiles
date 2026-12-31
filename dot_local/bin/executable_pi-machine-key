@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+import ctypes
 import getpass
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 import warnings
 
 
-SLOTS = ("spiredive", "commandcode")
+SLOTS = {"spiredive": "pi spiredive api key", "commandcode": "pi commandcode api key"}
 ROOT = Path.home() / ".local/state/pi/machine-keys"
 IDENTITY = ROOT / "identity.txt"
 
@@ -29,7 +30,7 @@ def enrolled(slot):
     return private(ROOT, stat.S_IFDIR | 0o700) and private(ROOT / slot, stat.S_IFDIR | 0o700)
 
 
-def age(*args, data=b""):
+def capture(*args, data=b""):
     return subprocess.run(
         args, input=data, capture_output=True, check=True, start_new_session=True,
     ).stdout
@@ -38,39 +39,51 @@ def age(*args, data=b""):
 def decrypt(path):
     if not private(IDENTITY, stat.S_IFREG | 0o600) or not private(path, stat.S_IFREG | 0o600):
         raise FileNotFoundError("Missing Pi identity or ciphertext.")
-    token = age("/usr/bin/age", "-d", "-i", IDENTITY, path)
+    token = capture("/usr/bin/age", "-d", "-i", IDENTITY, path)
     if not token.strip():
         raise OSError("Empty Pi token file.")
     return token
 
 
-def enroll(slot):
+def publish_new(stage, target):
+    # Plain rename can replace an empty slot created during enrollment.
+    AT_FDCWD, RENAME_NOREPLACE = -100, 1
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(AT_FDCWD, os.fsencode(stage), AT_FDCWD, os.fsencode(target), RENAME_NOREPLACE):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), target)
+
+
+def prompt(slot):
     if not sys.stdin.isatty():
         sys.exit("Enrollment requires an interactive terminal.")
     warnings.simplefilter("error", getpass.GetPassWarning)
-    token = getpass.getpass(f"New {slot} token for this machine: ").strip().encode()
+    return getpass.getpass(f"New {slot} token for this machine: ").strip().encode()
+
+
+def enroll(slot, token, *, replace=False):
     if not token:
         sys.exit("Empty Pi token.")
 
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    rotating = enrolled(slot)
+    rotating = enrolled(slot) and replace
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         stage = Path(temp)
         if not private(IDENTITY, stat.S_IFREG | 0o600):
             if any(enrolled(name) for name in SLOTS):
                 sys.exit("Missing Pi identity. Recover both slots before enrolling again.")
             new_identity = stage / "identity.txt"
-            age("/usr/bin/age-keygen", "-o", new_identity)
+            capture("/usr/bin/age-keygen", "-o", new_identity)
             os.link(new_identity, IDENTITY)
             new_identity.unlink()
         ciphertext = stage / "token.age"
-        ciphertext.write_bytes(age("/usr/bin/age", "-e", "-i", IDENTITY, data=token))
+        ciphertext.write_bytes(capture("/usr/bin/age", "-e", "-i", IDENTITY, data=token))
         if decrypt(ciphertext) != token:
             sys.exit("Pi token verification failed.")
         if rotating:
             ciphertext.replace(ROOT / slot / "token.age")
         else:
-            stage.rename(ROOT / slot)
+            publish_new(stage, ROOT / slot)
 
 
 def status():
@@ -92,18 +105,23 @@ def main(args):
     os.umask(0o077)
     if args == ["status"]:
         return status()
-    if len(args) != 2 or args[0] not in ("enroll", "get") or args[1] not in SLOTS:
-        sys.exit("Usage: pi-machine-key status | {enroll|get} {spiredive|commandcode}")
+    if len(args) != 2 or args[0] not in ("enroll", "import-rbw", "get") or args[1] not in SLOTS:
+        sys.exit("Usage: pi-machine-key status | {enroll|import-rbw|get} {spiredive|commandcode}")
     action, slot = args
     if action == "enroll":
-        enroll(slot)
+        enroll(slot, prompt(slot), replace=True)
+    elif action == "import-rbw":
+        if enrolled(slot):
+            sys.exit(f"Refusing to import into existing {slot} slot.")
+        capture("rbw", "unlocked")
+        enroll(slot, capture("rbw", "get", SLOTS[slot]).strip())
     elif sys.stdout.isatty():
         sys.exit("Use pi-machine-key status to check enrollment.")
     elif enrolled(slot):
         sys.stdout.buffer.write(decrypt(ROOT / slot / "token.age"))
     else:
         subprocess.run(["rbw", "unlocked"], check=True, stdout=subprocess.DEVNULL)
-        os.execlp("rbw", "rbw", "get", f"pi {slot} api key")
+        os.execlp("rbw", "rbw", "get", SLOTS[slot])
 
 
 try:

@@ -11,7 +11,7 @@ see [Pi configuration](pi.md#defaults-and-model-reference).
 | --- | --- |
 | `models.json` | Declarative metadata; deliberately omits `apiKey`. |
 | `auth.json` | Private machine-local credentials, with managed command references merged in. |
-| Managed provider keys | A dedicated token on this machine, or a Bitwarden entry for an unenrolled slot. |
+| Managed provider keys | A locally encrypted token, or a Bitwarden entry for an unenrolled slot. |
 | Pi Notify `config.json` | Channel template; headless mode resolves Telegram credentials into a private file. |
 | Shell startup | Exports paths, never provider credentials. |
 
@@ -58,10 +58,23 @@ It needs no desktop session, TPM, boot hook, or unlocked keyring.
    chezmoi apply --exclude=scripts,encrypted,externals "$HOME/.local/bin/pi-machine-key"
    ```
 
-2. At each provider, issue a separate token named for this machine. In a
-   private terminal on that machine, enter each token at the hidden prompt.
-   Never put it in a command, environment variable, file, or chat. Enroll
-   `spiredive` for the default model and `commandcode` for unattended Jev.
+2. Enroll `spiredive` for the default model and `commandcode` for unattended
+   Jev. To reuse the existing tokens, run these commands on each machine
+   with its local `rbw` already unlocked:
+
+   ```sh
+   ~/.local/bin/pi-machine-key import-rbw spiredive
+   ~/.local/bin/pi-machine-key import-rbw commandcode
+   ~/.local/bin/pi-machine-key status
+   ```
+
+   `import-rbw` reads the same entries as `get`, encrypts each token locally,
+   and verifies decryption. It refuses an existing slot, even if damaged.
+   It never prompts, writes to the vault, edits `auth.json`, or restarts Pi.
+
+   For independent revocation, issue separate tokens for this machine instead.
+   Enter each at the hidden prompt in a private terminal. Never put a token
+   in a command, environment variable, file, or chat.
 
    ```sh
    ~/.local/bin/pi-machine-key enroll spiredive
@@ -74,7 +87,8 @@ It needs no desktop session, TPM, boot hook, or unlocked keyring.
    means a local check failed and the helper will not fall back to the vault.
    `status` prints no keys and contacts neither the provider nor `rbw`.
    Do not use `get` for diagnostics. It writes a secret to Pi's pipe.
-4. On each enrolled machine, [exit Pi, back up auth, and apply only the auth
+4. If Pi already uses the helper, skip this step. Otherwise, at the next
+   planned restart, [exit Pi, back up auth, and apply only the auth
    target](#apply-authentication-references-safely). Restart Pi and its children.
 5. When the laptop comes online, [pull and review the source](usage.md#update-the-source).
    Repeat steps 1 through 4 with fresh laptop tokens. Do not copy another
@@ -89,18 +103,19 @@ mode `0700` and files use `0600`. The identity has no passphrase. A process
 running as you, or anyone with both the identity and ciphertext, can read the
 tokens. A locked vault does not protect them.
 
-- To rotate a token, issue a new one and repeat `enroll` for that slot.
+- To rotate a token, issue a new one and run `enroll` for that slot.
   The helper verifies decryption before replacing the ciphertext atomically.
-  Check `status`, restart Pi, and revoke the old token at the provider.
+  Changes in Bitwarden do not update local copies. Check `status` and restart
+  Pi on each machine using the old token before revoking it at the provider.
   Local verification cannot tell whether the provider accepts a token.
 - To retire a machine or respond to loss, revoke its tokens at both providers.
-  Deleting files or logging out of Pi does not revoke tokens. Other machines
-  keep their own tokens.
+  Revoking a shared token affects every machine using it. Deleting files or
+  logging out of Pi does not revoke tokens.
 - A missing or corrupt ciphertext inside a slot directory fails closed. Fix
   permissions or enroll a replacement for that slot. If the identity is lost,
   revoke both tokens, move the entire `machine-keys` directory aside privately,
   and enroll again. Do not substitute the chezmoi identity.
-- To return one slot to `rbw`, exit Pi, revoke its machine token, and move
+- To return one slot to `rbw`, exit Pi, revoke any machine-only token, and move
   that slot directory out of `machine-keys` to private storage. Confirm `rbw`
   with `status` and unlock the vault before restarting Pi. Removing both slot
   directories returns both to `rbw`. No auth rewrite is needed.
@@ -218,8 +233,9 @@ for the accompanying settings change and delivery limits.
 
 `tests/check-pi.sh` tests command-reference merging, private permissions, idempotence,
 invalid-input rejection, conflict preservation, and isolated apply without
-vault access. It enrolls synthetic tokens through a pseudo-terminal and tests
-real age encryption, rotation, and failure with an isolated home. Vault and
-Telegram checks use `tests/fixtures/pi/bin/rbw`. It does not verify real keys,
-send notifications, or make paid model requests. Those operations require
-explicit authorization.
+vault access. It imports synthetic tokens from a fake vault, checks that imports
+cannot overwrite slots, and tests manual enrollment through a pseudo-terminal.
+It uses real age encryption and an isolated home for rotation and failure tests.
+Vault and Telegram checks use `tests/fixtures/pi/bin/rbw`. Testing real keys,
+sending notifications, and making paid model requests require explicit
+authorization and are outside this suite.
