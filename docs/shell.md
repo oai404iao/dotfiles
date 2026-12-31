@@ -34,9 +34,18 @@ Paths under `shell/` are relative to `$XDG_CONFIG_HOME`, normally `~/.config`.
   `$XDG_STATE_HOME/zsh/z`. `ZSHZ_DATA` or `_Z_DATA` can select an existing
   database. Startup does not move `~/.z`.
 
-Deploy `toolchains.sh`, `env.sh` and `profile.sh` together before switching
-entrypoints. Reapply `env.sh` when changing `sshAgent` and `profile.sh` when
-changing `graphical`. Both are rendered from `.tmpl` sources.
+### Upgrade the shared environment
+
+Before following a component's targeted migration, back up and review the
+following files. Apply the shared files before switching startup files:
+
+1. Under `~/.config/shell/`, deploy `toolchains.sh`, `env.sh`, `profile.sh`
+   and `interactive.sh`. Include `ssh-agent.sh` when `sshAgent=true`.
+2. Update `~/.zshenv`, `~/.config/zsh/.zprofile`, `~/.bash_profile` and
+   `~/.bashrc`. An old `~/.zshenv` bypasses `env.sh` for remote commands.
+
+After this upgrade, reapply `env.sh` when changing `sshAgent` and `profile.sh`
+when changing `graphical`. Both are rendered from `.tmpl` sources.
 
 ## Toolchain paths
 
@@ -44,7 +53,9 @@ changing `graphical`. Both are rendered from `.tmpl` sources.
 defaults. It configures paths, not installations or automatic data migration.
 
 The first standard system bin directory marks where user tools go. Project
-directories ahead of it keep priority. `~/.local/bin` supplies the Pi launcher;
+directories ahead of it keep priority. Switching tool roots replaces the
+corresponding default directories inherited from a parent shell.
+`~/.local/bin` supplies the Pi launcher;
 `$PI_CODING_AGENT_DIR/bin` comes last so bundled tools such as `fd` only fill
 gaps. The same ordering applies when Arch has appended pnpm after `/usr/bin`.
 Arch's login scripts can replace `PNPM_HOME` and `EDITOR` before the managed

@@ -30,7 +30,7 @@ unchanged.
 sudo pacman -S --needed sudo zenity
 ```
 
-2. With the [shared shell files](shell.md#startup-and-ownership) installed,
+2. With the [shared environment and entrypoints](shell.md#upgrade-the-shared-environment) installed,
    back up both targets if present, review the diff and apply only these files:
 
 ```sh
@@ -209,7 +209,9 @@ can still override the locale defaults.
 
 ### Migrate a persistent `LC_ALL` setting
 
-Back up and review these explicit targets before applying them:
+First [upgrade the shared environment](shell.md#upgrade-the-shared-environment)
+and its Bash and Zsh entrypoints. `profile.sh` requires `env.sh` and
+`toolchains.sh`. Then back up and review these targets before applying them:
 
 | Target | Responsibility |
 |---|---|

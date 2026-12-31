@@ -143,6 +143,16 @@ startup SSH_CONNECTION=fixture SSH_AUTH_SOCK=/forwarded LANG=C LC_TIME=C \
     [[ $SSH_AUTH_SOCK = /forwarded && $LANG = C && $LC_TIME = C ]]
 '
 startup bash -c '[[ -z $PNPM_HOME$BASH_ENV ]]'
+startup bash -ec '. "$HOME/.bashrc"; [[ $LANG = en_US.UTF-8 ]]'
+# With a socket on stdin, Bash reads .bashrc itself and inherits its last status.
+startup python3 - <<'PY'
+import socket
+import subprocess
+
+reader, writer = socket.socketpair()
+with reader, writer:
+    subprocess.run(["bash", "-c", "exit"], stdin=reader, check=True)
+PY
 
 # Standalone consumers source the profile without a preceding .zshenv.
 for interpreter in sh bash zsh; do
@@ -536,7 +546,21 @@ project="$test_root/project bin"
 mkdir -p "$local_bin" "$pi_bin" "$project" "$fake_state/bash"
 touch "$local_bin/pi" "$pi_bin/ls" "$pi_bin/pi-fallback" "$project/node"
 chmod +x "$local_bin/pi" "$pi_bin/ls" "$pi_bin/pi-fallback" "$project/node"
+mkdir -p "$project/bin" "$project/pi/bin"
+touch "$project/bin/node" "$project/bin/java" "$project/pi/bin/pi-fallback"
+chmod +x "$project/bin/node" "$project/bin/java" "$project/pi/bin/pi-fallback"
+startup PROJECT="$project" zsh -c '
+    export PNPM_HOME=$PROJECT PI_CODING_AGENT_DIR="$PROJECT/pi"
+    exec zsh -c "$1"
+' parent '
+    [[ $(command -v node) = "$PNPM_HOME/bin/node" ]] || exit 1
+    [[ $(command -v pi-fallback) = "$PI_CODING_AGENT_DIR/bin/pi-fallback" ]]
+'
 for interpreter in bash zsh; do
+    startup PROJECT="$project" zsh -c '
+        export JAVA_HOME=$PROJECT PATH="$PROJECT/bin:$PATH"
+        exec "$1" -lc "$2"
+    ' parent "$interpreter" '[ "$(command -v java)" = "$JAVA_HOME/bin/java" ]'
     startup LANG=en_US.UTF-8 LC_ALL=C LC_TIME=C "$interpreter" -lc '
         [ "$LANG:$LANGUAGE:${LC_ALL-}:${LC_TIME-}" = zh_CN.UTF-8:zh_CN:zh:: ] || exit 1
         for tool in node npm npx; do

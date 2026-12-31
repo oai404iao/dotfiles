@@ -3,7 +3,7 @@ if ! shopt -q login_shell && [[ -r $XDG_CONFIG_HOME/shell/env.sh ]]; then
     . "$XDG_CONFIG_HOME/shell/env.sh"
 fi
 
-[[ $- == *i* ]] || return
+[[ $- != *i* ]] && return 0
 [[ -r $XDG_CONFIG_HOME/shell/interactive.sh ]] && . "$XDG_CONFIG_HOME/shell/interactive.sh"
 
 for rc_file in "$XDG_CONFIG_HOME"/bash/rc.d/*.bash; do

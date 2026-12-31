@@ -188,7 +188,9 @@ Backups and key imports below contain secrets and must remain private.
 6. Set `sshAgent = true` and the intended inbound identity with
    `chezmoi edit-config`.
 7. Run `CHECK_PRIVATE_CONFIG=1 ./tests/check-source.sh`.
-8. Apply only the reviewed client targets and any related Git profiles:
+8. First [upgrade the shared environment](shell.md#upgrade-the-shared-environment)
+   and its startup files, including `~/.zshenv` for ordinary SSH commands.
+   Then apply only the reviewed client targets and any related Git profiles:
 
    ```sh
    chezmoi apply --exclude=scripts "$HOME/.gitconfig" "$HOME/.config/git"

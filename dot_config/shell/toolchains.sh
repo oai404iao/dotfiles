@@ -85,10 +85,12 @@ if [ -n "${JAVA_HOME-}" ]; then
     export JAVA_HOME
 fi
 
-# Keep project paths ahead of the managed tools, even when /etc/profile
-# already appended pnpm after the system Node. Preserve empty PATH fields.
-toolchain_bins="$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:$PNPM_HOME/bin:$PNPM_HOME${JAVA_HOME:+:$JAVA_HOME/bin}"
-toolchain_pending=$toolchain_bins
+# Keep selected tools already in the project prefix. Insert missing ones
+# before the system paths, dropping inherited defaults when roots change.
+toolchain_pending=":$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:"
+toolchain_pending="$toolchain_pending$PNPM_HOME/bin:$PNPM_HOME${JAVA_HOME:+:$JAVA_HOME/bin}:"
+toolchain_owned="$toolchain_pending$XDG_DATA_HOME/cargo/bin:$XDG_DATA_HOME/go/bin:"
+toolchain_owned="$toolchain_owned$XDG_DATA_HOME/pnpm/bin:$XDG_DATA_HOME/pnpm:/usr/lib/jvm/default/bin:"
 toolchain_nvm_dir="${NVM_DIR:-$XDG_DATA_HOME/nvm}"
 toolchain_remaining=${PATH:+$PATH:}
 toolchain_path=
@@ -98,21 +100,28 @@ while [ -n "$toolchain_remaining" ]; do
     toolchain_remaining=${toolchain_remaining#*:}
     case "$toolchain_entry" in
         "$toolchain_nvm_dir"/versions/node/*/bin | "$toolchain_nvm_dir"/versions/io.js/*/bin | \
-        "$toolchain_nvm_dir"/bin | "$PI_CODING_AGENT_DIR/bin") continue ;;
+        "$toolchain_nvm_dir"/bin | "$PI_CODING_AGENT_DIR/bin" | "$XDG_CONFIG_HOME/pi/agent/bin") continue ;;
     esac
-    case ":$toolchain_bins:" in
-        *":$toolchain_entry:"*) continue ;;
+    case "$toolchain_pending" in
+        *":$toolchain_entry:"*)
+            toolchain_pending=${toolchain_pending%%":$toolchain_entry:"*}:${toolchain_pending#*":$toolchain_entry:"}
+            ;;
+        *)
+            case "$toolchain_owned" in
+                *":$toolchain_entry:"*) continue ;;
+            esac
+            ;;
     esac
     case "$toolchain_entry" in
         /usr/local/sbin | /usr/local/bin | /usr/sbin | /usr/bin | /sbin | /bin)
-            toolchain_entry="${toolchain_pending:+$toolchain_pending:}$toolchain_entry"
+            toolchain_entry="${toolchain_pending#:}$toolchain_entry"
             toolchain_pending=
             ;;
     esac
     toolchain_path="$toolchain_path$toolchain_separator$toolchain_entry"
     toolchain_separator=:
 done
-PATH="$toolchain_path${toolchain_pending:+$toolchain_separator$toolchain_pending}:$PI_CODING_AGENT_DIR/bin"
+PATH="$toolchain_path$toolchain_separator${toolchain_pending#:}$PI_CODING_AGENT_DIR/bin"
 export PATH
-unset toolchain_bins toolchain_pending toolchain_nvm_dir toolchain_remaining
+unset toolchain_owned toolchain_pending toolchain_nvm_dir toolchain_remaining
 unset toolchain_path toolchain_separator toolchain_entry NVM_DIR NVM_BIN NVM_INC
