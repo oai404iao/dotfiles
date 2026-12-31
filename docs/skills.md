@@ -30,11 +30,10 @@ and selects explicit names from each source. Current selections cover:
 - `modern-web-guidance` from `GoogleChrome/modern-web-guidance`
 - `shadcn` from `shadcn/ui`
 - `linear-cli` from `schpet/linear-cli`
-- `api-design`, `bruno`, `deployment-standards`, and `frontend-design`
-  from `oai404iao/my_skills`
-- 55 `pstack` / `poteto` skills (including `poteto-mode`, `poteto-help`,
-  `principle-*`, `no-prose`, `technical-writing`, and `unslop`) from
-  `cursor/plugins`
+- `api-design`, `bruno`, `deployment-standards`, `frontend-design`, and
+  `pstack-routing` from `oai404iao/my_skills`
+- `pstack` and `poteto` skills from `cursor/plugins`, including `poteto-mode`,
+  `poteto-help`, `principle-*`, `no-prose`, `technical-writing`, and `unslop`
 
 Edit the manifest to change installation intent. For example, one source entry
 looks like:
